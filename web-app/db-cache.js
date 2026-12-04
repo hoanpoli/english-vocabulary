@@ -65,6 +65,12 @@ async function idbDelete(storeName, key) {
 }
 
 window.DbCache = {
+  async saveConfig(config) {
+    return idbSet('state', 'appConfig', config);
+  },
+  async loadConfig() {
+    return idbGet('state', 'appConfig');
+  },
   async saveVocabSnapshot(words, lists) {
     return idbSet('state', 'vocabSnapshot', {
       words,

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'dd-vocab-v1';
+const CACHE_NAME = 'dd-vocab-v2';
 const ASSETS = [
   './',
   './index.html',

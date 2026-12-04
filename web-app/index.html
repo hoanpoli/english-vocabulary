@@ -6,6 +6,7 @@
   <meta name="referrer" content="no-referrer" />
   <meta name="theme-color" content="#090d16" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="DD Vocab" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <title>DailyDictation — Luyện Nghe Từ Mới</title>
   <link rel="manifest" href="./manifest.webmanifest" />
@@ -66,17 +67,24 @@
 
         <!-- Step 2: Vietnamese Meaning -->
         <section id="step-meaning" class="speak-block meaning-block" role="button" tabindex="0" title="Nhấn để nghe nghĩa tiếng Việt">
-          <div class="block-label">NGHĨA TIẾNG VIỆT <span class="tap-hint">🔊 Nghe</span></div>
+          <div class="block-label">
+            <span>NGHĨA TIẾNG VIỆT</span>
+            <span class="block-label-actions">
+              <button type="button" id="btn-hide-meaning" class="mini-pill" title="Ẩn/hiện nghĩa để tự đoán">🙈 Ẩn</button>
+              <span class="tap-hint">🔊 Nghe</span>
+            </span>
+          </div>
           <div id="word-meaning" class="meaning-text">—</div>
         </section>
 
         <!-- Quick Playlist Actions -->
         <div class="list-actions-row">
           <button id="btn-toggle-priority" class="priority-btn">
-            ☆ Thêm vào "Luyện nghe nhiều"
+            ☆ Luyện nghe nhiều
           </button>
-          <button id="btn-manage-lists" class="secondary-btn">📂 Danh sách</button>
-          <button id="btn-edit-word" class="secondary-btn">✏️</button>
+          <button id="btn-toggle-mastered" class="secondary-btn" title="Đánh dấu đã thuộc từ này">✓ Đã thuộc</button>
+          <button id="btn-manage-lists" class="secondary-btn" title="Chọn danh sách khác">📂</button>
+          <button id="btn-edit-word" class="secondary-btn" title="Sửa từ">✏️</button>
         </div>
 
         <!-- Step 3+: Examples -->
@@ -95,10 +103,11 @@
       <div class="dock-options">
         <label class="toggle-chip">
           <input type="checkbox" id="chk-auto-next" checked />
-          <span>🔁 Tự động chuyển từ</span>
+          <span>🔁 Tự chuyển</span>
         </label>
+        <button id="btn-recall" class="speed-chip" title="Dừng 2.5 giây sau khi đọc từ tiếng Anh để bạn tự nhớ nghĩa">🧠 Tự nhớ: Tắt</button>
         <button id="btn-speed" class="speed-chip">⚡ 1.0x</button>
-        <button id="btn-wakelock" class="speed-chip" title="Giữ màn hình luôn sáng khi đặt trên giá đỡ">🔆 Màn hình: Tắt bình thường</button>
+        <button id="btn-wakelock" class="speed-chip" title="Giữ màn hình luôn sáng khi đặt trên giá đỡ">🔆 Sáng</button>
       </div>
 
       <div class="dock-controls">
@@ -217,8 +226,14 @@
           <span>Đọc luôn nghĩa tiếng Việt của câu ví dụ</span>
         </label>
 
+        <label class="toggle-chip" style="margin-top: 8px;">
+          <input type="checkbox" id="set-repeat-end" checked />
+          <span>Nhắc lại từ tiếng Anh cuối mỗi từ (chốt trí nhớ)</span>
+        </label>
+
         <div class="modal-actions">
           <button type="submit" class="primary-btn">Lưu & Đồng bộ ngay</button>
+          <button type="button" id="btn-precache-offline" class="secondary-btn">📥 Tải sẵn 15 từ nghe offline</button>
           <button type="button" id="btn-copy-phone-link" class="secondary-btn">📱 Copy link mở nhanh trên điện thoại</button>
         </div>
         <p id="settings-msg" class="settings-msg"></p>

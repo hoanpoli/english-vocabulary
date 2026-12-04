@@ -3,6 +3,7 @@
   "short_name": "DD Vocab",
   "description": "Luyện nghe từ mới rảnh tay khi lái xe — phát âm, nghĩa tiếng Việt, ví dụ hội thoại.",
   "start_url": "./index.html",
+  "scope": "./",
   "display": "standalone",
   "background_color": "#090d16",
   "theme_color": "#090d16",
@@ -11,12 +12,14 @@
     {
       "src": "./icons/icon192.png",
       "sizes": "192x192",
-      "type": "image/png"
+      "type": "image/png",
+      "purpose": "any maskable"
     },
     {
       "src": "./icons/icon512.png",
       "sizes": "512x512",
-      "type": "image/png"
+      "type": "image/png",
+      "purpose": "any maskable"
     }
   ]
 }

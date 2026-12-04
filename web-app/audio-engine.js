@@ -24,6 +24,7 @@ class AudioEngine {
     this.onWordEnded = () => {};
     this.onStateChange = () => {};
     this.onStatusNote = () => {};
+    this.onLoadingChange = () => {};
 
     this.audioEl.addEventListener('timeupdate', () => this._handleTimeUpdate());
     this.audioEl.addEventListener('ended', () => {
@@ -61,6 +62,8 @@ class AudioEngine {
       settings.pauseMs || 650,
       settings.speakExampleVi !== false ? 1 : 0,
       settings.speakMeaningPrefix !== false ? 1 : 0,
+      settings.recallMode ? 1 : 0,
+      settings.repeatWordAtEnd !== false ? 1 : 0,
     ].join('-');
   }
 
@@ -75,6 +78,8 @@ class AudioEngine {
   buildLessonItems(wordObj, settings) {
     const items = [];
     const wordRepeats = Math.max(1, Math.min(3, Number(settings.wordRepeats || 2)));
+    const basePause = Number(settings.pauseMs || 700);
+    const recallPause = settings.recallMode ? 2500 : basePause;
 
     // 1. English word (repeated)
     for (let r = 0; r < wordRepeats; r++) {
@@ -83,7 +88,7 @@ class AudioEngine {
         text: wordObj.word,
         lang: 'en',
         audioUrl: r === 0 && wordObj.audioUrl ? wordObj.audioUrl : '',
-        pauseAfterMs: r === wordRepeats - 1 ? Number(settings.pauseMs || 700) : 550,
+        pauseAfterMs: r === wordRepeats - 1 ? recallPause : 550,
       });
     }
 
@@ -95,7 +100,7 @@ class AudioEngine {
         text: `${prefix}${wordObj.meaningVi}`,
         lang: 'vi',
         audioUrl: '',
-        pauseAfterMs: Number(settings.pauseMs || 700) + 150,
+        pauseAfterMs: basePause + 150,
       });
     }
 
@@ -108,8 +113,7 @@ class AudioEngine {
           text: ex.en,
           lang: 'en',
           audioUrl: '',
-          pauseAfterMs:
-            settings.speakExampleVi !== false && ex.vi ? 550 : Number(settings.pauseMs || 700) + 200,
+          pauseAfterMs: settings.speakExampleVi !== false && ex.vi ? 550 : basePause + 200,
         });
       }
       if (settings.speakExampleVi !== false && ex && ex.vi) {
@@ -118,10 +122,21 @@ class AudioEngine {
           text: ex.vi,
           lang: 'vi',
           audioUrl: '',
-          pauseAfterMs: Number(settings.pauseMs || 700) + 250,
+          pauseAfterMs: basePause + 250,
         });
       }
     });
+
+    // 4. Final wrap-up English word repeat to reinforce pronunciation after context
+    if (settings.repeatWordAtEnd !== false && (wordObj.meaningVi || examples.length > 0)) {
+      items.push({
+        stepId: 'word',
+        text: wordObj.word,
+        lang: 'en',
+        audioUrl: wordObj.audioUrl || '',
+        pauseAfterMs: 700,
+      });
+    }
 
     return items;
   }
@@ -216,6 +231,18 @@ class AudioEngine {
     await this.ensureWordTrack(wordObj, config, settings);
   }
 
+  async precacheWords(words, config, settings, onProgress) {
+    if (!config.apiUrl || !Array.isArray(words) || words.length === 0) return 0;
+    const limit = Math.min(words.length, 15);
+    let done = 0;
+    for (let i = 0; i < limit; i++) {
+      const track = await this.ensureWordTrack(words[i], config, settings);
+      if (track) done++;
+      if (onProgress) onProgress(i + 1, limit, done);
+    }
+    return done;
+  }
+
   async playWord(wordObj, config, settings) {
     this.stopFallback();
     this.unlockAudio();
@@ -227,13 +254,17 @@ class AudioEngine {
     // Fast path: already built in memory! (Crucial for screen-off auto-advance)
     if (this.memoryTracks.has(cacheKey)) {
       const track = this.memoryTracks.get(cacheKey);
+      this.onLoadingChange(false);
+      this.onStatusNote('Sẵn sàng phát nền (tắt màn hình vẫn nghe)');
       this._playStitchedTrack(track, rate);
       return;
     }
 
     if (config.apiUrl) {
+      this.onLoadingChange(true);
       this.onStatusNote('Đang tải & ghép âm thanh...');
       const track = await this.ensureWordTrack(wordObj, config, settings);
+      this.onLoadingChange(false);
       if (track) {
         this.onStatusNote('Sẵn sàng phát nền (tắt màn hình vẫn nghe)');
         this._playStitchedTrack(track, rate);
@@ -241,6 +272,7 @@ class AudioEngine {
       }
     }
 
+    this.onLoadingChange(false);
     // Fallback mode (no Apps Script URL yet or offline uncached)
     this.onStatusNote('Đang phát chế độ dự phòng (kết nối Sheets để tối ưu tắt màn hình)');
     await this._playFallbackSequence(wordObj, settings);

@@ -1,4 +1,5 @@
 const DEFAULT_LIST_NAME = 'Luyện nghe nhiều';
+const MASTERED_LIST_NAME = 'Đã thuộc';
 const STORAGE_CONFIG_KEY = 'dd_vocab_config_v1';
 const STORAGE_SETTINGS_KEY = 'dd_vocab_settings_v1';
 const SPEED_OPTIONS = [0.75, 0.85, 1.0, 1.15, 1.25];
@@ -94,6 +95,9 @@ const state = {
     pauseMs: 700,
     speakMeaningPrefix: true,
     speakExampleVi: true,
+    recallMode: false,
+    repeatWordAtEnd: true,
+    hideMeaning: false,
   }),
 };
 
@@ -115,10 +119,13 @@ const wordMeaningEl = document.getElementById('word-meaning');
 const examplesListEl = document.getElementById('examples-list');
 
 const btnTogglePriority = document.getElementById('btn-toggle-priority');
+const btnToggleMastered = document.getElementById('btn-toggle-mastered');
+const btnHideMeaning = document.getElementById('btn-hide-meaning');
 const btnManageLists = document.getElementById('btn-manage-lists');
 const btnEditWord = document.getElementById('btn-edit-word');
 
 const chkAutoNext = document.getElementById('chk-auto-next');
+const btnRecall = document.getElementById('btn-recall');
 const btnSpeed = document.getElementById('btn-speed');
 const btnWakeLock = document.getElementById('btn-wakelock');
 const btnPrev = document.getElementById('btn-prev');
@@ -139,6 +146,9 @@ function loadJsonStorage(key, fallback) {
 
 function saveConfig() {
   localStorage.setItem(STORAGE_CONFIG_KEY, JSON.stringify(state.config));
+  if (window.DbCache && window.DbCache.saveConfig) {
+    window.DbCache.saveConfig(state.config).catch(() => {});
+  }
 }
 
 function saveSettings() {
@@ -179,10 +189,22 @@ function setupAudioEngineCallbacks() {
     audioStatusNote.textContent = msg;
   };
 
+  engine.onLoadingChange = (loading) => {
+    if (loading) {
+      btnPlayPause.textContent = '⏳ Đang tải...';
+    } else {
+      btnPlayPause.textContent = state.isPlaying ? '⏸ Tạm dừng' : '▶ Phát';
+    }
+  };
+
   engine.onWordEnded = () => {
     const cur = getCurrentWord();
-    if (cur && state.config.apiUrl && !String(cur.id).startsWith('demo-')) {
-      apiPost('markReviewed', { id: cur.id }).catch(() => {});
+    if (cur) {
+      cur.reviewCount = Number(cur.reviewCount || 0) + 1;
+      window.DbCache.saveVocabSnapshot(state.allWords, state.lists).catch(() => {});
+      if (state.config.apiUrl && !String(cur.id).startsWith('demo-')) {
+        apiPost('markReviewed', { id: cur.id }).catch(() => {});
+      }
     }
 
     if (state.settings.autoNext && state.filteredWords.length > 0) {
@@ -206,6 +228,13 @@ function setupAudioEngineCallbacks() {
 
 async function init() {
   readHashCredentials();
+  if (!state.config.apiUrl && window.DbCache && window.DbCache.loadConfig) {
+    const idbConfig = await window.DbCache.loadConfig();
+    if (idbConfig && idbConfig.apiUrl) {
+      state.config = { ...state.config, ...idbConfig };
+      localStorage.setItem(STORAGE_CONFIG_KEY, JSON.stringify(state.config));
+    }
+  }
   setupAudioEngineCallbacks();
   syncSettingsUI();
 
@@ -306,7 +335,16 @@ function renderPlaylistSelect() {
   allOpt.textContent = `📚 Tất cả (${state.allWords.length})`;
   playlistSelect.appendChild(allOpt);
 
+  const unmasteredCount = state.allWords.filter(
+    (w) => !(w.lists || []).includes(MASTERED_LIST_NAME)
+  ).length;
+  const unmasteredOpt = document.createElement('option');
+  unmasteredOpt.value = '__UNMASTERED__';
+  unmasteredOpt.textContent = `🆕 Chưa thuộc (${unmasteredCount})`;
+  playlistSelect.appendChild(unmasteredOpt);
+
   for (const list of state.lists) {
+    if (list.name === MASTERED_LIST_NAME) continue;
     const count = state.allWords.filter((w) => (w.lists || []).includes(list.name)).length;
     const opt = document.createElement('option');
     opt.value = list.name;
@@ -323,10 +361,14 @@ function renderPlaylistSelect() {
 function rebuildFilteredWords(resetToFirst) {
   renderPlaylistSelect();
 
-  let list =
-    state.activeList === '__ALL__'
-      ? [...state.allWords]
-      : state.allWords.filter((w) => (w.lists || []).includes(state.activeList));
+  let list = [];
+  if (state.activeList === '__ALL__') {
+    list = [...state.allWords];
+  } else if (state.activeList === '__UNMASTERED__') {
+    list = state.allWords.filter((w) => !(w.lists || []).includes(MASTERED_LIST_NAME));
+  } else {
+    list = state.allWords.filter((w) => (w.lists || []).includes(state.activeList));
+  }
 
   if (state.shuffleOrder) {
     list = shuffleArray(list);
@@ -371,8 +413,11 @@ function renderCurrentWord() {
   emptyState.style.display = 'none';
   wordCard.style.display = 'block';
 
-  const orderLabel = state.shuffleOrder ? 'Ngẫu nhiên' : state.currentIndex === 0 ? 'Mới thêm gần nhất' : 'Mới nhất';
-  wordCounter.textContent = `Từ ${state.currentIndex + 1} / ${state.filteredWords.length} • ${orderLabel}`;
+  const orderLabel = state.shuffleOrder ? 'Ngẫu nhiên' : state.currentIndex === 0 ? 'Mới nhất' : 'Gần đây';
+  const revCount = Number(word.reviewCount || 0);
+  wordCounter.textContent = `Từ ${state.currentIndex + 1} / ${state.filteredWords.length} • ${orderLabel}${
+    revCount > 0 ? ` • 🎧 ${revCount}l` : ''
+  }`;
 
   wordTextEl.textContent = word.word;
   if (word.partOfSpeech) {
@@ -388,7 +433,13 @@ function renderCurrentWord() {
   btnTogglePriority.classList.toggle('active', inPriority);
   btnTogglePriority.textContent = inPriority
     ? `⭐ Đang trong "${DEFAULT_LIST_NAME}"`
-    : `☆ Thêm vào "${DEFAULT_LIST_NAME}"`;
+    : `☆ Luyện nghe nhiều`;
+
+  const isMastered = (word.lists || []).includes(MASTERED_LIST_NAME);
+  btnToggleMastered.classList.toggle('mastered-active', isMastered);
+  btnToggleMastered.textContent = isMastered ? '✓ Đã thuộc' : '✓ Thuộc';
+
+  applyMeaningMaskState();
 
   // Render examples
   examplesListEl.innerHTML = '';
@@ -513,7 +564,11 @@ stepWord.addEventListener('click', () => {
   engine.playSingleStep(w, 'word', w.word, 'en', w.audioUrl, state.settings);
 });
 
-stepMeaning.addEventListener('click', () => {
+stepMeaning.addEventListener('click', (e) => {
+  if (e.target.closest('#btn-hide-meaning')) return;
+  if (state.settings.hideMeaning) {
+    wordCard.classList.remove('meaning-masked');
+  }
   const w = getCurrentWord();
   if (!w || !w.meaningVi) return;
   const text =
@@ -521,6 +576,29 @@ stepMeaning.addEventListener('click', () => {
       ? `Nghĩa tiếng Việt: ${w.meaningVi}`
       : w.meaningVi;
   engine.playSingleStep(w, 'meaning', text, 'vi', '', state.settings);
+});
+
+btnHideMeaning.addEventListener('click', (e) => {
+  e.stopPropagation();
+  state.settings.hideMeaning = !state.settings.hideMeaning;
+  saveSettings();
+  applyMeaningMaskState();
+});
+
+function applyMeaningMaskState() {
+  const hidden = Boolean(state.settings.hideMeaning);
+  wordCard.classList.toggle('meaning-masked', hidden);
+  btnHideMeaning.classList.toggle('active', hidden);
+  btnHideMeaning.textContent = hidden ? '👁 Hiện' : '🙈 Ẩn';
+}
+
+btnRecall.addEventListener('click', () => {
+  state.settings.recallMode = !state.settings.recallMode;
+  saveSettings();
+  syncSettingsUI();
+  audioStatusNote.textContent = state.settings.recallMode
+    ? 'Bật Tự nhớ: nghỉ 2.5s trước khi đọc nghĩa'
+    : 'Tắt Tự nhớ: đọc nghĩa ngay';
 });
 
 playlistSelect.addEventListener('change', () => {
@@ -559,18 +637,93 @@ btnWakeLock.addEventListener('click', async () => {
     await state.wakeLock.release().catch(() => {});
     state.wakeLock = null;
     btnWakeLock.classList.remove('active');
-    btnWakeLock.textContent = '🔆 Màn hình: Tắt bình thường';
+    btnWakeLock.textContent = '🔆 Sáng';
   } else {
     try {
       state.wakeLock = await navigator.wakeLock.request('screen');
       btnWakeLock.classList.add('active');
-      btnWakeLock.textContent = '🔆 Đang giữ sáng màn hình';
+      btnWakeLock.textContent = '🔆 Đang sáng';
       state.wakeLock.addEventListener('release', () => {
         state.wakeLock = null;
         btnWakeLock.classList.remove('active');
-        btnWakeLock.textContent = '🔆 Màn hình: Tắt bình thường';
+        btnWakeLock.textContent = '🔆 Sáng';
       });
     } catch (_) {}
+  }
+});
+
+// Toggle mastered status (1-tap)
+btnToggleMastered.addEventListener('click', async () => {
+  const word = getCurrentWord();
+  if (!word) return;
+  const isMastered = (word.lists || []).includes(MASTERED_LIST_NAME);
+  const nextAdd = !isMastered;
+
+  word.lists = nextAdd
+    ? [...new Set([...(word.lists || []), MASTERED_LIST_NAME])]
+    : (word.lists || []).filter((l) => l !== MASTERED_LIST_NAME);
+
+  await window.DbCache.saveVocabSnapshot(state.allWords, state.lists);
+  if (state.config.apiUrl && !String(word.id).startsWith('demo-')) {
+    apiPost('toggleWordList', {
+      id: word.id,
+      listName: MASTERED_LIST_NAME,
+      add: nextAdd,
+    }).catch(() => {});
+  }
+
+  if (state.activeList === '__UNMASTERED__' && nextAdd) {
+    rebuildFilteredWords(false);
+    if (state.isPlaying) startOrResumePlayback();
+  } else {
+    renderCurrentWord();
+    renderPlaylistSelect();
+  }
+});
+
+// Touch swipe left/right on card to switch words easily on mobile
+let touchStartX = 0;
+let touchStartY = 0;
+wordCard.addEventListener(
+  'touchstart',
+  (e) => {
+    if (!e.touches || !e.touches[0]) return;
+    touchStartX = e.touches[0].clientX;
+    touchStartY = e.touches[0].clientY;
+  },
+  { passive: true }
+);
+wordCard.addEventListener(
+  'touchend',
+  (e) => {
+    if (!e.changedTouches || !e.changedTouches[0]) return;
+    const dx = e.changedTouches[0].clientX - touchStartX;
+    const dy = e.changedTouches[0].clientY - touchStartY;
+    if (Math.abs(dx) > 65 && Math.abs(dy) < 48) {
+      if (dx < 0) moveNext(state.isPlaying);
+      else movePrev(state.isPlaying);
+    }
+  },
+  { passive: true }
+);
+
+// Desktop keyboard shortcuts
+document.addEventListener('keydown', (e) => {
+  const tag = (e.target && e.target.tagName) || '';
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+  if (e.code === 'Space') {
+    e.preventDefault();
+    btnPlayPause.click();
+  } else if (e.code === 'ArrowRight') {
+    e.preventDefault();
+    moveNext(state.isPlaying);
+  } else if (e.code === 'ArrowLeft') {
+    e.preventDefault();
+    movePrev(state.isPlaying);
+  } else if (e.key === 'r' || e.key === 'R') {
+    startOrResumePlayback();
+  } else if (e.key === 's' || e.key === 'S') {
+    btnTogglePriority.click();
   }
 });
 
@@ -827,7 +980,9 @@ btnManageLists.addEventListener('click', () => {
   const container = document.getElementById('assign-lists-container');
   container.innerHTML = '';
 
-  state.lists.forEach((list) => {
+  state.lists
+    .filter((list) => list.name !== MASTERED_LIST_NAME)
+    .forEach((list) => {
     const row = document.createElement('label');
     row.className = 'assign-row';
     const checked = (w.lists || []).includes(list.name);
@@ -861,6 +1016,8 @@ const setRepeats = document.getElementById('set-repeats');
 const setPause = document.getElementById('set-pause');
 const setSpeakPrefix = document.getElementById('set-speak-prefix');
 const setSpeakExVi = document.getElementById('set-speak-ex-vi');
+const setRepeatEnd = document.getElementById('set-repeat-end');
+const btnPrecacheOffline = document.getElementById('btn-precache-offline');
 const settingsMsg = document.getElementById('settings-msg');
 
 function syncSettingsUI() {
@@ -870,8 +1027,11 @@ function syncSettingsUI() {
   setPause.value = String(state.settings.pauseMs || 700);
   setSpeakPrefix.checked = state.settings.speakMeaningPrefix !== false;
   setSpeakExVi.checked = state.settings.speakExampleVi !== false;
+  setRepeatEnd.checked = state.settings.repeatWordAtEnd !== false;
   chkAutoNext.checked = state.settings.autoNext !== false;
   btnSpeed.textContent = `⚡ ${Number(state.settings.playbackRate || 1.0)}x`;
+  btnRecall.classList.toggle('active', Boolean(state.settings.recallMode));
+  btnRecall.textContent = state.settings.recallMode ? '🧠 Tự nhớ: Bật' : '🧠 Tự nhớ: Tắt';
 }
 
 function openSettingsModal() {
@@ -891,6 +1051,7 @@ document.getElementById('settings-form').addEventListener('submit', async (e) =>
   state.settings.pauseMs = Number(setPause.value || 700);
   state.settings.speakMeaningPrefix = setSpeakPrefix.checked;
   state.settings.speakExampleVi = setSpeakExVi.checked;
+  state.settings.repeatWordAtEnd = setRepeatEnd.checked;
 
   saveConfig();
   saveSettings();
@@ -905,6 +1066,27 @@ document.getElementById('settings-form').addEventListener('submit', async (e) =>
   } else {
     settingsMsg.textContent = '✅ Đã lưu cài đặt âm thanh!';
   }
+});
+
+btnPrecacheOffline.addEventListener('click', async () => {
+  if (!state.config.apiUrl) {
+    settingsMsg.textContent = 'Hãy kết nối Google Sheets URL trước khi tải sẵn offline.';
+    return;
+  }
+  if (state.filteredWords.length === 0) return;
+
+  btnPrecacheOffline.disabled = true;
+  settingsMsg.textContent = 'Đang chuẩn bị âm thanh offline...';
+  const count = await engine.precacheWords(
+    state.filteredWords,
+    state.config,
+    state.settings,
+    (cur, total) => {
+      settingsMsg.textContent = `📥 Đang tải sẵn audio ${cur} / ${total} từ...`;
+    }
+  );
+  btnPrecacheOffline.disabled = false;
+  settingsMsg.textContent = `✅ Đã lưu sẵn ${count} từ vào bộ nhớ máy — đi qua chỗ mất mạng vẫn nghe mượt!`;
 });
 
 document.getElementById('btn-copy-phone-link').addEventListener('click', async () => {

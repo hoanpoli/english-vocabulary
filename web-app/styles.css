@@ -236,11 +236,47 @@ body {
   margin-bottom: 6px;
 }
 
+.block-label-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.mini-pill {
+  background: rgba(148, 163, 184, 0.14);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 2px 8px;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.mini-pill.active {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
 .meaning-text {
   font-size: clamp(19px, 4.5vw, 22px);
   font-weight: 600;
   color: #fde68a;
   line-height: 1.35;
+  transition: filter 0.2s, opacity 0.2s;
+}
+
+.meaning-masked .meaning-text,
+.meaning-masked .example-vi {
+  filter: blur(8px);
+  opacity: 0.45;
+  user-select: none;
+}
+
+.secondary-btn.mastered-active {
+  background: rgba(34, 197, 94, 0.16);
+  border-color: rgba(34, 197, 94, 0.5);
+  color: #4ade80;
 }
 
 /* Playlist Actions */
