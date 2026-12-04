@@ -83,6 +83,7 @@
             ☆ Luyện nghe nhiều
           </button>
           <button id="btn-toggle-mastered" class="secondary-btn" title="Đánh dấu đã thuộc từ này">✓ Đã thuộc</button>
+          <a id="btn-youglish" class="secondary-btn youglish-link" href="https://youglish.com" target="_blank" rel="noopener" title="Xem người bản xứ nói từ này trên YouGlish">🎬</a>
           <button id="btn-manage-lists" class="secondary-btn" title="Chọn danh sách khác">📂</button>
           <button id="btn-edit-word" class="secondary-btn" title="Sửa từ">✏️</button>
         </div>
@@ -146,6 +147,7 @@
 
         <div class="modal-actions">
           <button type="submit" id="btn-submit-word" class="primary-btn">Lưu từ</button>
+          <button type="button" id="btn-reenrich-word" class="secondary-btn" style="display:none;">🔄 Lấy lại ví dụ thực tế</button>
           <button type="button" id="btn-delete-word" class="danger-btn" style="display:none;">Xóa từ</button>
         </div>
       </form>
@@ -217,7 +219,7 @@
         </select>
 
         <label class="toggle-chip" style="margin-top: 10px;">
-          <input type="checkbox" id="set-speak-prefix" checked />
+          <input type="checkbox" id="set-speak-prefix" />
           <span>Đọc chữ "Nghĩa tiếng Việt:" trước khi đọc nghĩa</span>
         </label>
 

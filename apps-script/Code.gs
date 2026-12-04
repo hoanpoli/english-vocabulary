@@ -91,6 +91,10 @@ function doPost(e) {
       return jsonResponse_(updateWordFields_(body));
     }
 
+    if (action === 'reEnrichWord') {
+      return jsonResponse_(reEnrichWord_(body.id, body.context || ''));
+    }
+
     if (action === 'deleteWord') {
       return jsonResponse_(deleteWord_(body.id));
     }
@@ -370,6 +374,9 @@ function updateWordFields_(payload) {
   for (var i = 0; i < rows.length; i++) {
     if (String(rows[i].id) === id) {
       const current = normalizeWordRow_(rows[i]);
+      var nextExamples = Array.isArray(payload.examples) ? payload.examples : current.examples;
+      nextExamples = fillMissingExampleTranslations_(nextExamples);
+
       const updated = {
         id: current.id,
         word: payload.word !== undefined ? String(payload.word).trim() : current.word,
@@ -380,7 +387,7 @@ function updateWordFields_(payload) {
             : current.partOfSpeech,
         meaningVi:
           payload.meaningVi !== undefined ? String(payload.meaningVi).trim() : current.meaningVi,
-        examples: Array.isArray(payload.examples) ? payload.examples : current.examples,
+        examples: nextExamples,
         audioUrl: payload.audioUrl !== undefined ? String(payload.audioUrl).trim() : current.audioUrl,
         lists: Array.isArray(payload.lists) ? payload.lists : current.lists,
         sourceUrl:
@@ -398,6 +405,30 @@ function updateWordFields_(payload) {
     }
   }
   return { ok: false, error: 'Không tìm thấy từ với ID: ' + id };
+}
+
+function reEnrichWord_(id, extraContext) {
+  const targetId = String(id || '').trim();
+  if (!targetId) return { ok: false, error: 'Thiếu ID từ vựng.' };
+
+  const sheet = ensureSheets_().vocabSheet;
+  const rows = readObjects_(sheet, VOCAB_HEADERS);
+  for (var i = 0; i < rows.length; i++) {
+    if (String(rows[i].id) === targetId) {
+      const current = normalizeWordRow_(rows[i]);
+      const enriched = enrichWord_(current.word, extraContext || current.sourceContext || '');
+      current.phonetic = current.phonetic || enriched.phonetic;
+      current.partOfSpeech = current.partOfSpeech || enriched.partOfSpeech;
+      current.meaningVi = current.meaningVi || enriched.meaningVi;
+      current.audioUrl = current.audioUrl || enriched.audioUrl;
+      if (enriched.examples && enriched.examples.length > 0) {
+        current.examples = enriched.examples;
+      }
+      writeRowAt_(sheet, i + 2, current);
+      return { ok: true, word: current };
+    }
+  }
+  return { ok: false, error: 'Không tìm thấy từ.' };
 }
 
 function deleteWord_(id) {
@@ -541,10 +572,13 @@ function enrichWord_(word, sourceContext) {
   var audioUrl = '';
   var dictExamples = [];
 
-  // Parallel fetch: DictionaryAPI + Google Translate (en->vi) + Tatoeba conversational sentences
+  // Parallel fetch: DictionaryAPI + Google Translate (en->vi) + Tatoeba (ưu tiên câu có giọng đọc người thật)
   const dictUrl = 'https://api.dictionaryapi.dev/api/v2/entries/en/' + encodeURIComponent(lowerWord);
   const transUrl =
     'https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=vi&dt=t&dt=bd&q=' +
+    encodeURIComponent(cleanWord);
+  const tatoebaAudioUrl =
+    'https://tatoeba.org/en/api_v0/search?from=eng&has_audio=yes&word_count_min=5&word_count_max=18&query=' +
     encodeURIComponent(cleanWord);
   const tatoebaUrl =
     'https://tatoeba.org/en/api_v0/search?from=eng&word_count_min=5&word_count_max=18&query=' +
@@ -553,6 +587,7 @@ function enrichWord_(word, sourceContext) {
   const responses = UrlFetchApp.fetchAll([
     { url: dictUrl, muteHttpExceptions: true },
     { url: transUrl, muteHttpExceptions: true },
+    { url: tatoebaAudioUrl, muteHttpExceptions: true },
     { url: tatoebaUrl, muteHttpExceptions: true },
   ]);
 
@@ -617,52 +652,71 @@ function enrichWord_(word, sourceContext) {
     } catch (e) {}
   }
 
-  // 3. Pick natural conversational / movie-dialogue-like examples from Tatoeba
+  // 3. Pick natural conversational / movie-dialogue-like examples from Tatoeba (preferring real human audio)
   const candidates = [];
   if (sourceContext && sourceContext.length >= 10 && sourceContext.length <= 180) {
     candidates.push({
       en: sourceContext.trim(),
       source: 'DailyDictation',
+      audioUrl: '',
     });
   }
 
-  if (responses[2].getResponseCode() === 200) {
-    try {
-      const tatJson = JSON.parse(responses[2].getContentText());
-      const results = (tatJson && tatJson.results) || [];
-      // Score sentences to prefer conversational spoken dialogues
-      const scored = results
-        .filter(function (r) {
-          return r && r.text && r.text.toLowerCase().indexOf(lowerWord) !== -1;
-        })
-        .map(function (r) {
-          const txt = String(r.text).trim();
-          var score = 0;
-          if (/[?!]$/.test(txt)) score += 3;
-          if (/\b(I|you|we|he|she|they|I'm|you're|we're|don't|can't|won't|let's)\b/i.test(txt)) {
-            score += 3;
-          }
-          if (r.audios && r.audios.length > 0) score += 2;
-          if (txt.length >= 25 && txt.length <= 95) score += 2;
-          return { text: txt, score: score };
-        });
+  const tatResponses = [responses[2], responses[3]];
+  const allTatResults = [];
+  for (var tr = 0; tr < tatResponses.length; tr++) {
+    if (tatResponses[tr] && tatResponses[tr].getResponseCode() === 200) {
+      try {
+        const tatJson = JSON.parse(tatResponses[tr].getContentText());
+        const results = (tatJson && tatJson.results) || [];
+        for (var ri = 0; ri < results.length; ri++) {
+          allTatResults.push(results[ri]);
+        }
+      } catch (e) {}
+    }
+  }
 
-      scored.sort(function (a, b) {
-        return b.score - a.score;
+  if (allTatResults.length > 0) {
+    const scored = allTatResults
+      .filter(function (r) {
+        return r && r.text && r.text.toLowerCase().indexOf(lowerWord) !== -1;
+      })
+      .map(function (r) {
+        const txt = String(r.text).trim();
+        var score = 0;
+        var sentenceAudioUrl = '';
+        if (r.audios && r.audios.length > 0 && r.audios[0].id) {
+          score += 6; // Strong preference for real native-speaker recordings
+          sentenceAudioUrl = 'https://tatoeba.org/en/audio/download/' + r.audios[0].id;
+        }
+        if (/[?!]$/.test(txt)) score += 3;
+        if (/\b(I|you|we|he|she|they|I'm|you're|we're|don't|can't|won't|let's)\b/i.test(txt)) {
+          score += 3;
+        }
+        if (txt.length >= 25 && txt.length <= 95) score += 2;
+        return { text: txt, score: score, audioUrl: sentenceAudioUrl };
       });
 
-      for (var s = 0; s < scored.length; s++) {
-        candidates.push({
-          en: scored[s].text,
-          source: 'Hội thoại thực tế',
-        });
-      }
-    } catch (e) {}
+    scored.sort(function (a, b) {
+      return b.score - a.score;
+    });
+
+    for (var s = 0; s < scored.length; s++) {
+      candidates.push({
+        en: scored[s].text,
+        source: scored[s].audioUrl ? 'Hội thoại (Giọng thật)' : 'Hội thoại thực tế',
+        audioUrl: scored[s].audioUrl || '',
+      });
+    }
   }
 
   // Fallback to dictionary examples if needed
   for (var de = 0; de < dictExamples.length; de++) {
-    candidates.push(dictExamples[de]);
+    candidates.push({
+      en: dictExamples[de].en,
+      source: dictExamples[de].source,
+      audioUrl: '',
+    });
   }
 
   // Deduplicate & take up to 3 examples
@@ -677,17 +731,36 @@ function enrichWord_(word, sourceContext) {
   }
 
   // Translate all picked English examples to Vietnamese in parallel
-  if (picked.length > 0) {
-    const transReqs = picked.map(function (item) {
-      return {
+  fillMissingExampleTranslations_(picked);
+
+  return {
+    word: cleanWord,
+    phonetic: phonetic,
+    partOfSpeech: partOfSpeech,
+    meaningVi: meaningVi,
+    audioUrl: audioUrl,
+    examples: picked,
+  };
+}
+
+function fillMissingExampleTranslations_(examples) {
+  if (!Array.isArray(examples) || examples.length === 0) return [];
+  const needIdx = [];
+  const transReqs = [];
+  for (var i = 0; i < examples.length; i++) {
+    if (examples[i] && examples[i].en && !examples[i].vi) {
+      needIdx.push(i);
+      transReqs.push({
         url:
           'https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=vi&dt=t&q=' +
-          encodeURIComponent(item.en),
+          encodeURIComponent(examples[i].en),
         muteHttpExceptions: true,
-      };
-    });
+      });
+    }
+  }
+  if (transReqs.length > 0) {
     const transRes = UrlFetchApp.fetchAll(transReqs);
-    for (var k = 0; k < picked.length; k++) {
+    for (var k = 0; k < needIdx.length; k++) {
       var viText = '';
       if (transRes[k].getResponseCode() === 200) {
         try {
@@ -702,18 +775,10 @@ function enrichWord_(word, sourceContext) {
           }
         } catch (e) {}
       }
-      picked[k].vi = viText;
+      examples[needIdx[k]].vi = viText;
     }
   }
-
-  return {
-    word: cleanWord,
-    phonetic: phonetic,
-    partOfSpeech: partOfSpeech,
-    meaningVi: meaningVi,
-    audioUrl: audioUrl,
-    examples: picked,
-  };
+  return examples;
 }
 
 /**
@@ -769,35 +834,52 @@ function fetchTtsBatch_(items) {
     for (var r = 0; r < responses.length; r++) {
       const idx = validIndexes[r];
       const res = responses[r];
-      if (res.getResponseCode() === 200) {
-        const bytes = res.getContent();
-        if (bytes && bytes.length > 100) {
-          clips[idx] = {
-            mime: 'audio/mpeg',
-            base64: Utilities.base64Encode(bytes),
-          };
-        }
-      } else if (items[idx] && items[idx].audioUrl && items[idx].text) {
-        // Fallback to Google TTS if DictionaryAPI audio URL failed
-        try {
-          const fallbackRes = UrlFetchApp.fetch(
-            'https://translate.google.com/translate_tts?ie=UTF-8&q=' +
-              encodeURIComponent(String(items[idx].text).slice(0, 200)) +
-              '&tl=' +
-              (items[idx].lang === 'vi' ? 'vi' : 'en') +
-              '&client=tw-ob',
-            { muteHttpExceptions: true }
-          );
-          if (fallbackRes.getResponseCode() === 200) {
-            clips[idx] = {
-              mime: 'audio/mpeg',
-              base64: Utilities.base64Encode(fallbackRes.getContent()),
-            };
-          }
-        } catch (e) {}
+      const headers = res.getHeaders ? res.getHeaders() : {};
+      const contentType = String(headers['Content-Type'] || headers['content-type'] || '').toLowerCase();
+      const isValidAudio =
+        res.getResponseCode() === 200 &&
+        contentType.indexOf('text/html') === -1 &&
+        res.getContent() &&
+        res.getContent().length > 100;
+
+      if (isValidAudio) {
+        clips[idx] = {
+          mime: contentType.indexOf('audio') !== -1 ? contentType : 'audio/mpeg',
+          base64: Utilities.base64Encode(res.getContent()),
+        };
+      } else if (items[idx] && items[idx].text) {
+        // Fallback to Google TTS if custom audioUrl or primary TTS client failed
+        clips[idx] = fetchSingleGoogleTts_(
+          String(items[idx].text).slice(0, 200),
+          items[idx].lang === 'vi' ? 'vi' : 'en'
+        );
       }
     }
   }
 
   return { ok: true, clips: clips };
+}
+
+function fetchSingleGoogleTts_(text, lang) {
+  const clients = ['tw-ob', 'gtx'];
+  for (var i = 0; i < clients.length; i++) {
+    try {
+      const res = UrlFetchApp.fetch(
+        'https://translate.google.com/translate_tts?ie=UTF-8&q=' +
+          encodeURIComponent(text) +
+          '&tl=' +
+          lang +
+          '&client=' +
+          clients[i],
+        { muteHttpExceptions: true }
+      );
+      if (res.getResponseCode() === 200 && res.getContent() && res.getContent().length > 100) {
+        return {
+          mime: 'audio/mpeg',
+          base64: Utilities.base64Encode(res.getContent()),
+        };
+      }
+    } catch (e) {}
+  }
+  return null;
 }

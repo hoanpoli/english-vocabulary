@@ -61,7 +61,7 @@ class AudioEngine {
       settings.wordRepeats || 2,
       settings.pauseMs || 650,
       settings.speakExampleVi !== false ? 1 : 0,
-      settings.speakMeaningPrefix !== false ? 1 : 0,
+      settings.speakMeaningPrefix === true ? 1 : 0,
       settings.recallMode ? 1 : 0,
       settings.repeatWordAtEnd !== false ? 1 : 0,
     ].join('-');
@@ -70,7 +70,7 @@ class AudioEngine {
   getCacheKey(wordObj, settings) {
     const sig = this.getSettingsSignature(settings);
     const contentHash = `${wordObj.word}|${wordObj.meaningVi}|${(wordObj.examples || [])
-      .map((e) => `${e.en}~${e.vi}`)
+      .map((e) => `${e.en}~${e.vi}~${e.audioUrl || ''}`)
       .join(';')}`;
     return `${wordObj.id || wordObj.word}::${sig}::${simpleHash(contentHash)}`;
   }
@@ -92,9 +92,9 @@ class AudioEngine {
       });
     }
 
-    // 2. Vietnamese meaning
+    // 2. Vietnamese meaning (đọc trực tiếp nghĩa, không đọc chữ "Nghĩa tiếng Việt:" trừ khi bật tùy chọn)
     if (wordObj.meaningVi) {
-      const prefix = settings.speakMeaningPrefix !== false ? 'Nghĩa tiếng Việt: ' : '';
+      const prefix = settings.speakMeaningPrefix === true ? 'Nghĩa tiếng Việt: ' : '';
       items.push({
         stepId: 'meaning',
         text: `${prefix}${wordObj.meaningVi}`,
@@ -104,7 +104,7 @@ class AudioEngine {
       });
     }
 
-    // 3. Example sentences (EN + VI)
+    // 3. Example sentences (EN + VI) — ưu tiên giọng đọc người thật nếu có ex.audioUrl
     const examples = Array.isArray(wordObj.examples) ? wordObj.examples.slice(0, 3) : [];
     examples.forEach((ex, idx) => {
       if (ex && ex.en) {
@@ -112,7 +112,7 @@ class AudioEngine {
           stepId: `example-${idx}`,
           text: ex.en,
           lang: 'en',
-          audioUrl: '',
+          audioUrl: ex.audioUrl || '',
           pauseAfterMs: settings.speakExampleVi !== false && ex.vi ? 550 : basePause + 200,
         });
       }
@@ -320,6 +320,30 @@ class AudioEngine {
     this.onStepChange(null);
   }
 
+  async playExamplePair(wordObj, idx, ex, settings) {
+    this.stop();
+    this.unlockAudio();
+    const stepId = `example-${idx}`;
+    this.onStepChange(stepId);
+
+    const token = { aborted: false };
+    this.fallbackAbort = token;
+    const rate = Number(settings.playbackRate || 1.0);
+
+    if (ex && ex.en) {
+      await this._playOneClipFallback(ex.en, 'en', ex.audioUrl || '', rate, token);
+    }
+    if (!token.aborted && settings.speakExampleVi !== false && ex && ex.vi) {
+      await sleepMs(450);
+      if (!token.aborted) {
+        await this._playOneClipFallback(ex.vi, 'vi', '', rate, token);
+      }
+    }
+    if (!token.aborted) {
+      this.onStepChange(null);
+    }
+  }
+
   pause() {
     this.stopFallback();
     if (!this.audioEl.paused) {
@@ -419,8 +443,20 @@ class AudioEngine {
         speakViaSpeechSynthesis(text, lang, rate).then(done);
       }, 9000);
 
+      let triedGoogleTts = !audioUrl;
       fallbackAudio.onended = () => done();
       fallbackAudio.onerror = () => {
+        if (!triedGoogleTts) {
+          triedGoogleTts = true;
+          fallbackAudio.src = `https://translate.google.com/translate_tts?ie=UTF-8&q=${encodeURIComponent(
+            String(text || '').slice(0, 180)
+          )}&tl=${lang === 'vi' ? 'vi' : 'en'}&client=tw-ob`;
+          fallbackAudio.play().catch(() => {
+            clearTimeout(timer);
+            speakViaSpeechSynthesis(text, lang, rate).then(done);
+          });
+          return;
+        }
         clearTimeout(timer);
         speakViaSpeechSynthesis(text, lang, rate).then(done);
       };

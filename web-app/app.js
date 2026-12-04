@@ -1,7 +1,7 @@
 const DEFAULT_LIST_NAME = 'Luyện nghe nhiều';
 const MASTERED_LIST_NAME = 'Đã thuộc';
 const STORAGE_CONFIG_KEY = 'dd_vocab_config_v1';
-const STORAGE_SETTINGS_KEY = 'dd_vocab_settings_v1';
+const STORAGE_SETTINGS_KEY = 'dd_vocab_settings_v2';
 const SPEED_OPTIONS = [0.75, 0.85, 1.0, 1.15, 1.25];
 
 const DEMO_WORDS = [
@@ -88,12 +88,12 @@ const state = {
   isPlaying: false,
   wakeLock: null,
   config: loadJsonStorage(STORAGE_CONFIG_KEY, { apiUrl: '', apiToken: '' }),
-  settings: loadJsonStorage(STORAGE_SETTINGS_KEY, {
+  settings: loadSettingsWithMigration({
     autoNext: true,
     playbackRate: 1.0,
     wordRepeats: 2,
     pauseMs: 700,
-    speakMeaningPrefix: true,
+    speakMeaningPrefix: false,
     speakExampleVi: true,
     recallMode: false,
     repeatWordAtEnd: true,
@@ -120,6 +120,7 @@ const examplesListEl = document.getElementById('examples-list');
 
 const btnTogglePriority = document.getElementById('btn-toggle-priority');
 const btnToggleMastered = document.getElementById('btn-toggle-mastered');
+const btnYouGlish = document.getElementById('btn-youglish');
 const btnHideMeaning = document.getElementById('btn-hide-meaning');
 const btnManageLists = document.getElementById('btn-manage-lists');
 const btnEditWord = document.getElementById('btn-edit-word');
@@ -142,6 +143,27 @@ function loadJsonStorage(key, fallback) {
   } catch (_) {
     return { ...fallback };
   }
+}
+
+function loadSettingsWithMigration(fallback) {
+  try {
+    const rawV2 = localStorage.getItem(STORAGE_SETTINGS_KEY);
+    if (rawV2) {
+      return { ...fallback, ...JSON.parse(rawV2) };
+    }
+    const rawV1 = localStorage.getItem('dd_vocab_settings_v1');
+    if (rawV1) {
+      const old = JSON.parse(rawV1);
+      const migrated = {
+        ...fallback,
+        ...old,
+        speakMeaningPrefix: false, // bỏ đọc tiền tố "Nghĩa tiếng Việt:" theo yêu cầu mới
+      };
+      localStorage.setItem(STORAGE_SETTINGS_KEY, JSON.stringify(migrated));
+      return migrated;
+    }
+  } catch (_) {}
+  return { ...fallback };
 }
 
 function saveConfig() {
@@ -439,6 +461,10 @@ function renderCurrentWord() {
   btnToggleMastered.classList.toggle('mastered-active', isMastered);
   btnToggleMastered.textContent = isMastered ? '✓ Đã thuộc' : '✓ Thuộc';
 
+  if (btnYouGlish) {
+    btnYouGlish.href = `https://youglish.com/pronounce/${encodeURIComponent(word.word)}/english/us`;
+  }
+
   applyMeaningMaskState();
 
   // Render examples
@@ -479,7 +505,7 @@ function renderCurrentWord() {
       }
 
       div.addEventListener('click', () => {
-        engine.playSingleStep(word, `example-${idx}`, ex.en, 'en', '', state.settings);
+        engine.playExamplePair(word, idx, ex, state.settings);
       });
 
       examplesListEl.appendChild(div);
@@ -572,7 +598,7 @@ stepMeaning.addEventListener('click', (e) => {
   const w = getCurrentWord();
   if (!w || !w.meaningVi) return;
   const text =
-    state.settings.speakMeaningPrefix !== false
+    state.settings.speakMeaningPrefix === true
       ? `Nghĩa tiếng Việt: ${w.meaningVi}`
       : w.meaningVi;
   engine.playSingleStep(w, 'meaning', text, 'vi', '', state.settings);
@@ -775,6 +801,7 @@ const formMeaning = document.getElementById('form-meaning');
 const formContext = document.getElementById('form-context');
 const formPriority = document.getElementById('form-priority');
 const btnSubmitWord = document.getElementById('btn-submit-word');
+const btnReenrichWord = document.getElementById('btn-reenrich-word');
 const btnDeleteWord = document.getElementById('btn-delete-word');
 
 function openAddWordModal() {
@@ -785,6 +812,7 @@ function openAddWordModal() {
   formMeaning.value = '';
   formContext.value = '';
   formPriority.checked = state.activeList === DEFAULT_LIST_NAME;
+  btnReenrichWord.style.display = 'none';
   btnDeleteWord.style.display = 'none';
   openModal('modal-word');
 }
@@ -802,8 +830,33 @@ btnEditWord.addEventListener('click', () => {
   formMeaning.value = w.meaningVi || '';
   formContext.value = (w.examples && w.examples[0] && w.examples[0].en) || '';
   formPriority.checked = (w.lists || []).includes(DEFAULT_LIST_NAME);
+  btnReenrichWord.style.display =
+    state.config.apiUrl && !String(w.id).startsWith('demo-') ? 'inline-block' : 'none';
   btnDeleteWord.style.display = 'inline-block';
   openModal('modal-word');
+});
+
+btnReenrichWord.addEventListener('click', async () => {
+  const id = editWordId.value.trim();
+  if (!id || !state.config.apiUrl) return;
+  btnReenrichWord.disabled = true;
+  btnReenrichWord.textContent = 'Đang lấy ví dụ mới...';
+  try {
+    const res = await apiPost('reEnrichWord', {
+      id,
+      context: formContext.value.trim(),
+    });
+    const idx = state.allWords.findIndex((w) => w.id === id);
+    if (idx >= 0) state.allWords[idx] = res.word;
+    await window.DbCache.saveVocabSnapshot(state.allWords, state.lists);
+    closeModal('modal-word');
+    rebuildFilteredWords(false);
+  } catch (err) {
+    alert(`Lỗi lấy lại ví dụ: ${err.message}`);
+  } finally {
+    btnReenrichWord.disabled = false;
+    btnReenrichWord.textContent = '🔄 Lấy lại ví dụ thực tế';
+  }
 });
 
 document.getElementById('word-form').addEventListener('submit', async (e) => {
@@ -1025,7 +1078,7 @@ function syncSettingsUI() {
   setApiToken.value = state.config.apiToken || '';
   setRepeats.value = String(state.settings.wordRepeats || 2);
   setPause.value = String(state.settings.pauseMs || 700);
-  setSpeakPrefix.checked = state.settings.speakMeaningPrefix !== false;
+  setSpeakPrefix.checked = state.settings.speakMeaningPrefix === true;
   setSpeakExVi.checked = state.settings.speakExampleVi !== false;
   setRepeatEnd.checked = state.settings.repeatWordAtEnd !== false;
   chkAutoNext.checked = state.settings.autoNext !== false;

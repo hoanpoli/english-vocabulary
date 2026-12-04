@@ -24,6 +24,8 @@ Hệ thống tự học từ vựng từ **DailyDictation.com** gồm 3 phần m
    - Người có quyền truy cập (Who has access): **Bất kỳ ai (Anyone)**
 5. Nhấn **Triển khai (Deploy)**, cấp quyền cho script truy cập Google Sheets của bạn, rồi copy **URL Ứng dụng web** (dạng `https://script.google.com/macros/s/.../exec`).
 
+> **Lưu ý khi cập nhật `Code.gs`**: Mỗi lần sửa code Apps Script, cần bấm **Triển khai (Deploy)** → **Quản lý các bản triển khai (Manage deployments)** → biểu tượng bút chì ✏️ → chọn **Phiên bản mới (New version)** → **Triển khai** thì thay đổi mới có hiệu lực (URL vẫn giữ nguyên).
+
 > *(Tùy chọn bảo mật)*: Nếu muốn đặt mã PIN/token riêng để chỉ bạn mới ghi/đọc được API, vào **Cài đặt dự án (Project Settings)** trong Apps Script → **Thuộc tính tập lệnh (Script Properties)** → thêm key `API_SECRET` với giá trị mật khẩu của bạn.
 
 ---
