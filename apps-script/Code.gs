@@ -266,16 +266,20 @@ function normalizeWordRow_(r) {
 }
 
 function addOrUpdateWord_(payload) {
-  const word = String(payload.word || '').trim();
-  if (!word) {
+  const rawWord = String(payload.word || '').trim();
+  if (!rawWord) {
     return { ok: false, error: 'Từ mới không được để trống.' };
   }
+
+  const resolved = resolveBaseWord_(rawWord);
+  const word = resolved.baseWord || rawWord;
+  const lemmaChanged = word.toLowerCase() !== rawWord.toLowerCase();
 
   const sheets = ensureSheets_();
   const sheet = sheets.vocabSheet;
   const existing = readObjects_(sheet, VOCAB_HEADERS);
 
-  // Check if word already exists (case-insensitive)
+  // Check if base word already exists (case-insensitive)
   const lower = word.toLowerCase();
   var foundRowIndex = -1;
   var foundRow = null;
@@ -296,7 +300,7 @@ function addOrUpdateWord_(payload) {
     payload.examples.length === 0;
 
   if (needsEnrich && payload.autoEnrich !== false) {
-    enriched = enrichWord_(word, payload.sourceContext || '');
+    enriched = enrichWord_(word, payload.sourceContext || '', resolved.dictPrefetch);
   }
 
   const nowIso = new Date().toISOString();
@@ -324,7 +328,12 @@ function addOrUpdateWord_(payload) {
       phonetic: payload.phonetic || foundRow.phonetic || (enriched ? enriched.phonetic : ''),
       partOfSpeech:
         payload.partOfSpeech || foundRow.partOfSpeech || (enriched ? enriched.partOfSpeech : ''),
-      meaningVi: payload.meaningVi || foundRow.meaningVi || (enriched ? enriched.meaningVi : ''),
+      meaningVi:
+        payload.meaningVi ||
+        (enriched && enriched.meaningVi && enriched.meaningVi.length > foundRow.meaningVi.length
+          ? enriched.meaningVi
+          : foundRow.meaningVi) ||
+        (enriched ? enriched.meaningVi : ''),
       examples: updatedExamples,
       audioUrl: payload.audioUrl || foundRow.audioUrl || (enriched ? enriched.audioUrl : ''),
       lists: mergedLists,
@@ -336,7 +345,13 @@ function addOrUpdateWord_(payload) {
     };
 
     writeRowAt_(sheet, foundRowIndex, updated);
-    return { ok: true, updated: true, word: updated };
+    return {
+      ok: true,
+      updated: true,
+      word: updated,
+      originalWord: rawWord,
+      lemmaChanged: lemmaChanged,
+    };
   }
 
   const record = {
@@ -361,7 +376,13 @@ function addOrUpdateWord_(payload) {
   };
 
   sheet.appendRow(wordObjToRow_(record));
-  return { ok: true, created: true, word: record };
+  return {
+    ok: true,
+    created: true,
+    word: record,
+    originalWord: rawWord,
+    lemmaChanged: lemmaChanged,
+  };
 }
 
 function updateWordFields_(payload) {
@@ -416,11 +437,19 @@ function reEnrichWord_(id, extraContext) {
   for (var i = 0; i < rows.length; i++) {
     if (String(rows[i].id) === targetId) {
       const current = normalizeWordRow_(rows[i]);
-      const enriched = enrichWord_(current.word, extraContext || current.sourceContext || '');
-      current.phonetic = current.phonetic || enriched.phonetic;
-      current.partOfSpeech = current.partOfSpeech || enriched.partOfSpeech;
-      current.meaningVi = current.meaningVi || enriched.meaningVi;
-      current.audioUrl = current.audioUrl || enriched.audioUrl;
+      const resolved = resolveBaseWord_(current.word);
+      const baseWord = resolved.baseWord || current.word;
+      const enriched = enrichWord_(
+        baseWord,
+        extraContext || current.sourceContext || '',
+        resolved.dictPrefetch
+      );
+
+      current.word = baseWord;
+      current.phonetic = enriched.phonetic || current.phonetic;
+      current.partOfSpeech = enriched.partOfSpeech || current.partOfSpeech;
+      current.meaningVi = enriched.meaningVi || current.meaningVi;
+      current.audioUrl = enriched.audioUrl || current.audioUrl;
       if (enriched.examples && enriched.examples.length > 0) {
         current.examples = enriched.examples;
       }
@@ -557,13 +586,204 @@ function wordObjToRow_(w) {
   ];
 }
 
+const IRREGULAR_LEMMAS_ = {
+  went: 'go', gone: 'go', goes: 'go', doing: 'do', did: 'do', done: 'do',
+  saw: 'see', seen: 'see', took: 'take', taken: 'take', gave: 'give', given: 'give',
+  came: 'come', knew: 'know', known: 'know', thought: 'think', bought: 'buy',
+  brought: 'bring', caught: 'catch', taught: 'teach', fought: 'fight', sought: 'seek',
+  found: 'find', felt: 'feel', kept: 'keep', left: 'leave', lost: 'lose',
+  meant: 'mean', met: 'meet', paid: 'pay', said: 'say', sold: 'sell', sent: 'send',
+  spent: 'spend', stood: 'stand', told: 'tell', understood: 'understand',
+  wrote: 'write', written: 'write', spoke: 'speak', spoken: 'speak',
+  broke: 'break', broken: 'break', chose: 'choose', chosen: 'choose',
+  drove: 'drive', driven: 'drive', fell: 'fall', fallen: 'fall',
+  flew: 'fly', flown: 'fly', forgot: 'forget', forgotten: 'forget',
+  grew: 'grow', grown: 'grow', ran: 'run', began: 'begin', begun: 'begin',
+  drank: 'drink', drunk: 'drink', sang: 'sing', sung: 'sing',
+  swam: 'swim', swum: 'swim', wore: 'wear', worn: 'wear',
+  tore: 'tear', torn: 'tear', held: 'hold', built: 'build',
+  ate: 'eat', eaten: 'eat', became: 'become', hidden: 'hide', hid: 'hide',
+  children: 'child', men: 'man', women: 'woman', people: 'person',
+  mice: 'mouse', teeth: 'tooth', feet: 'foot', geese: 'goose',
+  criteria: 'criterion', phenomena: 'phenomenon', analyses: 'analysis',
+  crises: 'crisis', theses: 'thesis', diagnoses: 'diagnosis',
+  better: 'good', best: 'good', worse: 'bad', worst: 'bad',
+};
+
+/**
+ * Chuyển từ biến thể (số nhiều, chia thì, V-ing, V-ed...) về từ gốc chuẩn từ điển.
+ * Ví dụ: examinations -> examination, studies -> study, figured out -> figure out.
+ */
+function resolveBaseWord_(rawWord) {
+  const clean = String(rawWord || '').trim();
+  const parts = clean.split(/\s+/);
+  if (parts.length > 1) {
+    // Phrasal verb / multi-word phrase: lemmatize the first word if it is inflected
+    const firstResolved = resolveSingleWord_(parts[0]);
+    if (firstResolved.baseWord.toLowerCase() !== parts[0].toLowerCase()) {
+      return {
+        baseWord: [firstResolved.baseWord].concat(parts.slice(1)).join(' '),
+        dictPrefetch: null,
+      };
+    }
+    return { baseWord: clean, dictPrefetch: null };
+  }
+  return resolveSingleWord_(clean);
+}
+
+function resolveSingleWord_(word) {
+  const clean = String(word || '').trim();
+  const lower = clean.toLowerCase();
+  if (!lower || !/^[a-z-]+$/.test(lower)) {
+    return { baseWord: clean, dictPrefetch: null };
+  }
+
+  if (IRREGULAR_LEMMAS_[lower]) {
+    return { baseWord: IRREGULAR_LEMMAS_[lower], dictPrefetch: null };
+  }
+
+  // Only inspect inflections when word has common inflectional suffixes
+  const maybeInflected =
+    /(s|ed|ing|er|est)$/.test(lower) && !/(ss|us|is|ness|less|ous|ious|ics)$/.test(lower);
+
+  if (!maybeInflected || lower.length <= 3) {
+    return { baseWord: clean, dictPrefetch: null };
+  }
+
+  // Fetch DictionaryAPI for the input word to check if it's purely a plural/tense form of a base word
+  try {
+    const res = UrlFetchApp.fetch(
+      'https://api.dictionaryapi.dev/api/v2/entries/en/' + encodeURIComponent(lower),
+      { muteHttpExceptions: true }
+    );
+    if (res.getResponseCode() === 200) {
+      const json = JSON.parse(res.getContentText());
+      if (Array.isArray(json) && json.length > 0) {
+        const lemmaFromDict = extractLemmaFromDictionaryEntry_(json, lower);
+        if (lemmaFromDict && lemmaFromDict !== lower) {
+          return { baseWord: lemmaFromDict, dictPrefetch: null };
+        }
+        return { baseWord: lower, dictPrefetch: json };
+      }
+    }
+  } catch (e) {}
+
+  // DictionaryAPI returned 404 for the inflected word -> verify morphological stem candidates
+  const candidates = buildStemCandidates_(lower);
+  if (candidates.length > 0) {
+    try {
+      const reqs = candidates.map(function (c) {
+        return {
+          url: 'https://api.dictionaryapi.dev/api/v2/entries/en/' + encodeURIComponent(c),
+          muteHttpExceptions: true,
+        };
+      });
+      const resList = UrlFetchApp.fetchAll(reqs);
+      for (var i = 0; i < resList.length; i++) {
+        if (resList[i].getResponseCode() === 200) {
+          try {
+            const parsed = JSON.parse(resList[i].getContentText());
+            if (Array.isArray(parsed) && parsed.length > 0) {
+              return { baseWord: candidates[i], dictPrefetch: parsed };
+            }
+          } catch (e) {}
+        }
+      }
+    } catch (e) {}
+  }
+
+  return { baseWord: lower, dictPrefetch: null };
+}
+
+function extractLemmaFromDictionaryEntry_(entries, lower) {
+  const formOfRegex =
+    /^(?:plural|simple past(?: tense)?(?: and past participle)?|past tense(?: and past participle)?|past participle|present participle|third-person singular(?: simple present)?(?: indicative)?|comparative|superlative)(?:\s+form)?\s+of\s+([a-z-]+)\b/i;
+
+  var foundLemma = '';
+  var nonFormDefs = 0;
+
+  for (var e = 0; e < entries.length; e++) {
+    const meanings = entries[e].meanings || [];
+    for (var m = 0; m < meanings.length; m++) {
+      const defs = meanings[m].definitions || [];
+      for (var d = 0; d < defs.length; d++) {
+        const defText = String(defs[d].definition || '').trim();
+        const match = defText.match(formOfRegex);
+        if (match && match[1]) {
+          if (!foundLemma) foundLemma = match[1].toLowerCase();
+        } else if (defText) {
+          nonFormDefs++;
+        }
+      }
+    }
+  }
+
+  // Convert to lemma if there are no standalone definitions, OR if it's a plural (-s/-es) whose base exists
+  if (foundLemma && foundLemma !== lower) {
+    if (nonFormDefs === 0 || /s$/.test(lower)) {
+      return foundLemma;
+    }
+  }
+  return '';
+}
+
+function buildStemCandidates_(lower) {
+  const out = [];
+  function pushUnique(w) {
+    if (w && w.length >= 2 && w !== lower && out.indexOf(w) === -1) out.push(w);
+  }
+
+  if (/ies$/.test(lower) && lower.length > 4) {
+    pushUnique(lower.slice(0, -3) + 'y');
+  }
+  if (/ves$/.test(lower) && lower.length > 4) {
+    pushUnique(lower.slice(0, -3) + 'f');
+    pushUnique(lower.slice(0, -3) + 'fe');
+  }
+  if (/(ches|shes|xes|zes|ses)$/.test(lower)) {
+    pushUnique(lower.slice(0, -2));
+  }
+  if (/s$/.test(lower) && !/ss$/.test(lower)) {
+    pushUnique(lower.slice(0, -1));
+  }
+  if (/ied$/.test(lower) && lower.length > 4) {
+    pushUnique(lower.slice(0, -3) + 'y');
+  }
+  if (/ed$/.test(lower) && lower.length > 4) {
+    const stem = lower.slice(0, -2);
+    pushUnique(lower.slice(0, -1)); // e.g. compromised -> compromise
+    pushUnique(stem); // e.g. walked -> walk
+    if (stem.length >= 3 && stem[stem.length - 1] === stem[stem.length - 2]) {
+      pushUnique(stem.slice(0, -1)); // e.g. stopped -> stop
+    }
+  }
+  if (/ying$/.test(lower) && lower.length > 5) {
+    pushUnique(lower.slice(0, -4) + 'ie');
+  }
+  if (/ing$/.test(lower) && lower.length > 5) {
+    const stem = lower.slice(0, -3);
+    pushUnique(stem); // e.g. working -> work
+    pushUnique(stem + 'e'); // e.g. making -> make
+    if (stem.length >= 3 && stem[stem.length - 1] === stem[stem.length - 2]) {
+      pushUnique(stem.slice(0, -1)); // e.g. running -> run
+    }
+  }
+  if (/ier$/.test(lower) && lower.length > 4) {
+    pushUnique(lower.slice(0, -3) + 'y');
+  }
+  if (/iest$/.test(lower) && lower.length > 5) {
+    pushUnique(lower.slice(0, -4) + 'y');
+  }
+  return out.slice(0, 4);
+}
+
 /**
  * Tự động lấy:
  * - Phiên âm IPA, từ loại, audio phát âm chuẩn (DictionaryAPI)
- * - Nghĩa tiếng Việt ngắn gọn, tự nhiên (Google Translate)
- * - 3 câu ví dụ hội thoại thực tế (Tatoeba + ngữ cảnh DailyDictation) + dịch tiếng Việt
+ * - Tổng hợp đầy đủ các nghĩa tiếng Việt phổ biến theo từng từ loại (Google Translate dt=bd)
+ * - 3–4 câu ví dụ đa dạng hoàn cảnh (Tatoeba giọng thật + ví dụ từng nghĩa trong từ điển + ngữ cảnh DailyDictation)
  */
-function enrichWord_(word, sourceContext) {
+function enrichWord_(word, sourceContext, prefetchedDictJson) {
   const cleanWord = String(word || '').trim();
   const lowerWord = cleanWord.toLowerCase();
 
@@ -572,7 +792,6 @@ function enrichWord_(word, sourceContext) {
   var audioUrl = '';
   var dictExamples = [];
 
-  // Parallel fetch: DictionaryAPI + Google Translate (en->vi) + Tatoeba (ưu tiên câu có giọng đọc người thật)
   const dictUrl = 'https://api.dictionaryapi.dev/api/v2/entries/en/' + encodeURIComponent(lowerWord);
   const transUrl =
     'https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=vi&dt=t&dt=bd&q=' +
@@ -584,75 +803,80 @@ function enrichWord_(word, sourceContext) {
     'https://tatoeba.org/en/api_v0/search?from=eng&word_count_min=5&word_count_max=18&query=' +
     encodeURIComponent(cleanWord);
 
-  const responses = UrlFetchApp.fetchAll([
-    { url: dictUrl, muteHttpExceptions: true },
-    { url: transUrl, muteHttpExceptions: true },
-    { url: tatoebaAudioUrl, muteHttpExceptions: true },
-    { url: tatoebaUrl, muteHttpExceptions: true },
-  ]);
+  const fetchList = [];
+  const dictIndex = prefetchedDictJson ? -1 : 0;
+  if (!prefetchedDictJson) fetchList.push({ url: dictUrl, muteHttpExceptions: true });
+  const transIndex = fetchList.length;
+  fetchList.push({ url: transUrl, muteHttpExceptions: true });
+  const tatAudioIndex = fetchList.length;
+  fetchList.push({ url: tatoebaAudioUrl, muteHttpExceptions: true });
+  const tatIndex = fetchList.length;
+  fetchList.push({ url: tatoebaUrl, muteHttpExceptions: true });
 
-  // 1. Parse DictionaryAPI
-  if (responses[0].getResponseCode() === 200) {
+  const responses = UrlFetchApp.fetchAll(fetchList);
+
+  // 1. Parse DictionaryAPI (use prefetched if already resolved during lemmatization)
+  var dictJson = prefetchedDictJson || null;
+  if (!dictJson && dictIndex >= 0 && responses[dictIndex].getResponseCode() === 200) {
     try {
-      const dictJson = JSON.parse(responses[0].getContentText());
-      if (Array.isArray(dictJson) && dictJson.length > 0) {
-        const entry = dictJson[0];
-        phonetic = entry.phonetic || '';
-        if (Array.isArray(entry.phonetics)) {
-          for (var p = 0; p < entry.phonetics.length; p++) {
-            const ph = entry.phonetics[p];
-            if (!phonetic && ph.text) phonetic = ph.text;
-            if (!audioUrl && ph.audio) audioUrl = ph.audio;
-            if (ph.audio && ph.audio.indexOf('-us.mp3') !== -1) {
-              audioUrl = ph.audio;
-            }
-          }
-        }
-        if (Array.isArray(entry.meanings) && entry.meanings.length > 0) {
-          partOfSpeech = entry.meanings[0].partOfSpeech || '';
-          for (var m = 0; m < entry.meanings.length; m++) {
-            const defs = entry.meanings[m].definitions || [];
-            for (var d = 0; d < defs.length; d++) {
-              if (defs[d].example) {
-                dictExamples.push({
-                  en: defs[d].example,
-                  source: 'Từ điển hội thoại',
-                });
-              }
-            }
-          }
-        }
-      }
+      dictJson = JSON.parse(responses[dictIndex].getContentText());
     } catch (e) {}
   }
 
-  // 2. Parse Google Translate meaning
+  const dictPosList = [];
+  if (Array.isArray(dictJson) && dictJson.length > 0) {
+    const entry = dictJson[0];
+    phonetic = entry.phonetic || '';
+    if (Array.isArray(entry.phonetics)) {
+      for (var p = 0; p < entry.phonetics.length; p++) {
+        const ph = entry.phonetics[p];
+        if (!phonetic && ph.text) phonetic = ph.text;
+        if (!audioUrl && ph.audio) audioUrl = ph.audio;
+        if (ph.audio && ph.audio.indexOf('-us.mp3') !== -1) {
+          audioUrl = ph.audio;
+        }
+      }
+    }
+    if (Array.isArray(entry.meanings) && entry.meanings.length > 0) {
+      for (var m = 0; m < entry.meanings.length; m++) {
+        const pos = String(entry.meanings[m].partOfSpeech || '').trim();
+        if (pos && dictPosList.indexOf(pos) === -1) dictPosList.push(pos);
+
+        // Pick up to 1–2 distinct examples from each POS / meaning to cover multiple contexts
+        const defs = entry.meanings[m].definitions || [];
+        var pickedForMeaning = 0;
+        for (var d = 0; d < defs.length && pickedForMeaning < 2; d++) {
+          if (defs[d].example) {
+            dictExamples.push({
+              en: defs[d].example,
+              source: pos ? 'Ngữ cảnh • ' + pos : 'Từ điển hội thoại',
+              audioUrl: '',
+            });
+            pickedForMeaning++;
+          }
+        }
+      }
+      partOfSpeech = dictPosList.slice(0, 3).join(', ');
+    }
+  }
+
+  // 2. Parse Google Translate multi-meaning summary across all parts of speech
   var meaningVi = '';
-  if (responses[1].getResponseCode() === 200) {
+  var transPosList = [];
+  if (responses[transIndex].getResponseCode() === 200) {
     try {
-      const transJson = JSON.parse(responses[1].getContentText());
-      const primary =
-        transJson && transJson[0] && transJson[0][0] && transJson[0][0][0]
-          ? String(transJson[0][0][0]).trim()
-          : '';
-      const extraTerms = [];
-      if (Array.isArray(transJson[1]) && transJson[1].length > 0) {
-        const terms = transJson[1][0][1] || [];
-        for (var t = 0; t < Math.min(3, terms.length); t++) {
-          const term = String(terms[t]).trim();
-          if (term && term.toLowerCase() !== primary.toLowerCase()) {
-            extraTerms.push(term);
-          }
-        }
-      }
-      meaningVi = primary;
-      if (extraTerms.length > 0 && primary.split(' ').length <= 4) {
-        meaningVi = primary + ' (' + extraTerms.slice(0, 2).join(', ') + ')';
-      }
+      const transJson = JSON.parse(responses[transIndex].getContentText());
+      const parsedMeaning = buildMultiMeaningSummary_(transJson);
+      meaningVi = parsedMeaning.meaningVi;
+      transPosList = parsedMeaning.posList;
     } catch (e) {}
   }
 
-  // 3. Pick natural conversational / movie-dialogue-like examples from Tatoeba (preferring real human audio)
+  if (!partOfSpeech && transPosList.length > 0) {
+    partOfSpeech = transPosList.slice(0, 3).join(', ');
+  }
+
+  // 3. Pick natural conversational examples across multiple sources/contexts
   const candidates = [];
   if (sourceContext && sourceContext.length >= 10 && sourceContext.length <= 180) {
     candidates.push({
@@ -662,7 +886,8 @@ function enrichWord_(word, sourceContext) {
     });
   }
 
-  const tatResponses = [responses[2], responses[3]];
+  // Interleave 1–2 diverse DictionaryAPI examples (covering different POS/meanings) with Tatoeba real-voice examples
+  const tatResponses = [responses[tatAudioIndex], responses[tatIndex]];
   const allTatResults = [];
   for (var tr = 0; tr < tatResponses.length; tr++) {
     if (tatResponses[tr] && tatResponses[tr].getResponseCode() === 200) {
@@ -676,61 +901,60 @@ function enrichWord_(word, sourceContext) {
     }
   }
 
+  const tatScored = [];
   if (allTatResults.length > 0) {
-    const scored = allTatResults
-      .filter(function (r) {
-        return r && r.text && r.text.toLowerCase().indexOf(lowerWord) !== -1;
-      })
-      .map(function (r) {
-        const txt = String(r.text).trim();
-        var score = 0;
-        var sentenceAudioUrl = '';
-        if (r.audios && r.audios.length > 0 && r.audios[0].id) {
-          score += 6; // Strong preference for real native-speaker recordings
-          sentenceAudioUrl = 'https://tatoeba.org/en/audio/download/' + r.audios[0].id;
-        }
-        if (/[?!]$/.test(txt)) score += 3;
-        if (/\b(I|you|we|he|she|they|I'm|you're|we're|don't|can't|won't|let's)\b/i.test(txt)) {
-          score += 3;
-        }
-        if (txt.length >= 25 && txt.length <= 95) score += 2;
-        return { text: txt, score: score, audioUrl: sentenceAudioUrl };
-      });
+    for (var i = 0; i < allTatResults.length; i++) {
+      const r = allTatResults[i];
+      if (!r || !r.text) continue;
+      const txt = String(r.text).trim();
+      if (txt.toLowerCase().indexOf(lowerWord) === -1) continue;
 
-    scored.sort(function (a, b) {
-      return b.score - a.score;
-    });
-
-    for (var s = 0; s < scored.length; s++) {
-      candidates.push({
-        en: scored[s].text,
-        source: scored[s].audioUrl ? 'Hội thoại (Giọng thật)' : 'Hội thoại thực tế',
-        audioUrl: scored[s].audioUrl || '',
+      var score = 0;
+      var sentenceAudioUrl = '';
+      if (r.audios && r.audios.length > 0 && r.audios[0].id) {
+        score += 6;
+        sentenceAudioUrl = 'https://tatoeba.org/en/audio/download/' + r.audios[0].id;
+      }
+      if (/[?!]$/.test(txt)) score += 3;
+      if (/\b(I|you|we|he|she|they|I'm|you're|we're|don't|can't|won't|let's)\b/i.test(txt)) {
+        score += 3;
+      }
+      if (txt.length >= 25 && txt.length <= 95) score += 2;
+      tatScored.push({
+        en: txt,
+        source: sentenceAudioUrl ? 'Hội thoại (Giọng thật)' : 'Hội thoại thực tế',
+        audioUrl: sentenceAudioUrl,
+        score: score,
       });
     }
-  }
-
-  // Fallback to dictionary examples if needed
-  for (var de = 0; de < dictExamples.length; de++) {
-    candidates.push({
-      en: dictExamples[de].en,
-      source: dictExamples[de].source,
-      audioUrl: '',
+    tatScored.sort(function (a, b) {
+      return b.score - a.score;
     });
   }
 
-  // Deduplicate & take up to 3 examples
+  // Blend top Tatoeba real-voice examples + multi-POS dictionary examples
+  if (tatScored.length > 0) candidates.push(tatScored[0]);
+  if (dictExamples.length > 0) candidates.push(dictExamples[0]);
+  if (tatScored.length > 1) candidates.push(tatScored[1]);
+  if (dictExamples.length > 1) candidates.push(dictExamples[1]);
+  for (var s = 2; s < tatScored.length; s++) candidates.push(tatScored[s]);
+  for (var de = 2; de < dictExamples.length; de++) candidates.push(dictExamples[de]);
+
+  // Deduplicate & take up to 4 diverse examples
   const seen = {};
   const picked = [];
-  for (var c = 0; c < candidates.length && picked.length < 3; c++) {
+  for (var c = 0; c < candidates.length && picked.length < 4; c++) {
     const key = candidates[c].en.toLowerCase();
     if (!seen[key]) {
       seen[key] = true;
-      picked.push(candidates[c]);
+      picked.push({
+        en: candidates[c].en,
+        source: candidates[c].source,
+        audioUrl: candidates[c].audioUrl || '',
+      });
     }
   }
 
-  // Translate all picked English examples to Vietnamese in parallel
   fillMissingExampleTranslations_(picked);
 
   return {
@@ -740,6 +964,92 @@ function enrichWord_(word, sourceContext) {
     meaningVi: meaningVi,
     audioUrl: audioUrl,
     examples: picked,
+  };
+}
+
+function buildMultiMeaningSummary_(transJson) {
+  const posTagMap = {
+    noun: 'n',
+    verb: 'v',
+    adjective: 'adj',
+    adverb: 'adv',
+    preposition: 'prep',
+    conjunction: 'conj',
+    pronoun: 'pron',
+    interjection: 'interj',
+  };
+
+  var primary = '';
+  if (transJson && Array.isArray(transJson[0])) {
+    primary = transJson[0]
+      .map(function (seg) {
+        return (seg && seg[0]) || '';
+      })
+      .join('')
+      .trim();
+  }
+
+  const posList = [];
+  const groups = [];
+
+  if (Array.isArray(transJson[1]) && transJson[1].length > 0) {
+    for (var p = 0; p < Math.min(3, transJson[1].length); p++) {
+      const entry = transJson[1][p];
+      if (!entry) continue;
+      const posName = String(entry[0] || '').trim().toLowerCase();
+      const terms = Array.isArray(entry[1]) ? entry[1] : [];
+      const cleanTerms = [];
+      const seenLower = {};
+
+      for (var t = 0; t < terms.length && cleanTerms.length < 3; t++) {
+        const term = String(terms[t] || '').trim();
+        const tLower = term.toLowerCase();
+        if (term && !seenLower[tLower]) {
+          seenLower[tLower] = true;
+          cleanTerms.push(term);
+        }
+      }
+
+      if (cleanTerms.length > 0) {
+        if (posName) posList.push(posName);
+        groups.push({
+          tag: posTagMap[posName] || posName,
+          terms: cleanTerms,
+        });
+      }
+    }
+  }
+
+  if (groups.length === 0) {
+    return { meaningVi: primary, posList: posList };
+  }
+
+  if (groups.length === 1) {
+    const singleTerms = groups[0].terms.slice();
+    if (
+      primary &&
+      singleTerms.every(function (t) {
+        return t.toLowerCase() !== primary.toLowerCase();
+      })
+    ) {
+      singleTerms.unshift(primary);
+    }
+    return {
+      meaningVi: singleTerms.slice(0, 4).join(', '),
+      posList: posList,
+    };
+  }
+
+  // Multiple parts of speech: e.g. "(n) bài kiểm tra, kỳ thi • (v) kiểm tra, xét nghiệm"
+  const formatted = groups
+    .map(function (g) {
+      return (g.tag ? '(' + g.tag + ') ' : '') + g.terms.slice(0, 3).join(', ');
+    })
+    .join(' • ');
+
+  return {
+    meaningVi: formatted || primary,
+    posList: posList,
   };
 }
 
@@ -790,7 +1100,7 @@ function fetchTtsBatch_(items) {
     return { ok: true, clips: [] };
   }
 
-  const maxItems = Math.min(items.length, 16);
+  const maxItems = Math.min(items.length, 20);
   const reqs = [];
 
   for (var i = 0; i < maxItems; i++) {

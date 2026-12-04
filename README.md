@@ -87,8 +87,10 @@ Sau khi có link GitHub Pages ở Bước 2:
 
 ---
 
-## Mẹo học từ vựng hiệu quả nhất với App
-1. **Lúc rảnh / trước khi lên xe**: Mở **⚙️ Cài đặt** → bấm **📥 Tải sẵn 15 từ nghe offline** để lưu sẵn âm thanh vào bộ nhớ máy, đi qua hầm hay chỗ sóng yếu vẫn nghe trơn tru.
-2. **Khi đang lái xe**: Chọn danh sách `🆕 Chưa thuộc` hoặc `⭐ Luyện nghe nhiều`, bật nút **`🧠 Tự nhớ`**, bấm **▶ Phát** rồi tắt màn hình điện thoại:
-   - Máy đọc từ tiếng Anh → **dừng 2,5 giây** để bạn tự nhớ nghĩa → đọc nghĩa tiếng Việt → đọc các câu ví dụ Anh/Việt → **nhắc lại từ tiếng Anh lần cuối** rồi tự động sang từ tiếp theo!
-3. **Lúc đã thuộc từ nào**: Bấm 1 chạm **`✓ Thuộc`** trên thẻ từ đó để tập trung thời gian cho các từ còn yếu.
+## Mẹo học từ vựng hiệu quả nhất khi đi xe máy
+1. **Chuẩn hóa từ gốc & đa nghĩa tự động**: Khi lưu `examinations`, `studies`, `figured out`..., hệ thống tự đưa về từ gốc (`examination`, `study`, `figure out`), tổng hợp đủ các nghĩa phổ biến theo từng từ loại (`(n)`, `(v)`, `(adj)`), và lấy các ví dụ đa dạng hoàn cảnh. Với từ đã lưu trước đây, mở biểu tượng **✏️ → 🔄 Lấy lại ví dụ thực tế** để cập nhật.
+2. **Lúc rảnh / trước khi lên xe**: Mở **⚙️ Cài đặt** → bấm **📥 Tải sẵn 15 từ nghe offline** để lưu sẵn âm thanh vào bộ nhớ máy, đi qua hầm hay chỗ sóng yếu vẫn nghe trơn tru.
+3. **Khi đang đi xe máy (1 lần bấm)**: Chọn danh sách **`🎯 Cần ôn hôm nay`** (tự động ưu tiên từ mới + từ sắp quên theo lặp lại ngắt quãng SRS) hoặc `⭐ Luyện nghe nhiều`, bật **`🧠 Tự nhớ`**, bấm **▶ Phát** rồi tắt màn hình bỏ túi:
+   - Máy đọc từ tiếng Anh → **dừng 2,5 giây** để bạn tự nhớ nghĩa (Active Recall) → đọc đầy đủ các nghĩa phổ biến → đọc câu ví dụ tiếng Anh (dừng nhẹ ~0,85s để bạn **nhẩm theo trong mũ bảo hiểm - Shadowing**) → đọc nghĩa tiếng Việt của ví dụ → **nhắc lại từ tiếng Anh lần cuối** rồi tự chuyển sang từ tiếp theo!
+   - Điều khiển nhanh bằng nút tai nghe (Next / Prev / Play-Pause).
+4. **Lúc đã thuộc từ nào**: Bấm 1 chạm **`✓ Thuộc`** trên thẻ từ đó để tập trung thời gian cho các từ còn yếu.

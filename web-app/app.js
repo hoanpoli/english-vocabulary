@@ -58,8 +58,8 @@ const DEMO_WORDS = [
     id: 'demo-3',
     word: 'compromise',
     phonetic: '/ˈkɒmprəmaɪz/',
-    partOfSpeech: 'noun / verb',
-    meaningVi: 'sự thỏa hiệp, nhân nhượng',
+    partOfSpeech: 'noun, verb',
+    meaningVi: '(n) sự thỏa hiệp, sự dàn xếp • (v) thỏa hiệp, làm tổn hại',
     audioUrl: 'https://api.dictionaryapi.dev/media/pronunciations/en/compromise-us.mp3',
     lists: [],
     examples: [
@@ -223,6 +223,7 @@ function setupAudioEngineCallbacks() {
     const cur = getCurrentWord();
     if (cur) {
       cur.reviewCount = Number(cur.reviewCount || 0) + 1;
+      cur.lastReviewedAt = new Date().toISOString();
       window.DbCache.saveVocabSnapshot(state.allWords, state.lists).catch(() => {});
       if (state.config.apiUrl && !String(cur.id).startsWith('demo-')) {
         apiPost('markReviewed', { id: cur.id }).catch(() => {});
@@ -244,6 +245,8 @@ function setupAudioEngineCallbacks() {
       navigator.mediaSession.setActionHandler('pause', () => engine.pause());
       navigator.mediaSession.setActionHandler('nexttrack', () => moveNext(true));
       navigator.mediaSession.setActionHandler('previoustrack', () => movePrev(true));
+      navigator.mediaSession.setActionHandler('seekbackward', () => startOrResumePlayback());
+      navigator.mediaSession.setActionHandler('seekforward', () => moveNext(true));
     } catch (_) {}
   }
 }
@@ -357,6 +360,12 @@ function renderPlaylistSelect() {
   allOpt.textContent = `📚 Tất cả (${state.allWords.length})`;
   playlistSelect.appendChild(allOpt);
 
+  const srsDueCount = getSrsQueueWords().length;
+  const srsOpt = document.createElement('option');
+  srsOpt.value = '__SRS__';
+  srsOpt.textContent = `🎯 Cần ôn hôm nay (${srsDueCount})`;
+  playlistSelect.appendChild(srsOpt);
+
   const unmasteredCount = state.allWords.filter(
     (w) => !(w.lists || []).includes(MASTERED_LIST_NAME)
   ).length;
@@ -380,12 +389,41 @@ function renderPlaylistSelect() {
   state.activeList = playlistSelect.value;
 }
 
+function getSrsQueueWords() {
+  const now = Date.now();
+  const intervalsHours = [0, 12, 36, 72, 168]; // Leitner: 0h, 12h, 1.5 ngày, 3 ngày, 7 ngày
+  return state.allWords
+    .filter((w) => !(w.lists || []).includes(MASTERED_LIST_NAME))
+    .map((w) => {
+      const rev = Number(w.reviewCount || 0);
+      const interval = intervalsHours[Math.min(rev, intervalsHours.length - 1)];
+      const lastTs = w.lastReviewedAt ? Date.parse(w.lastReviewedAt) : 0;
+      const hoursSince = lastTs ? (now - lastTs) / 3600000 : 9999;
+      const isDue = rev === 0 || hoursSince >= interval;
+      const isPriority = (w.lists || []).includes(DEFAULT_LIST_NAME);
+      const score =
+        (rev === 0 ? 100 : 0) +
+        (isDue ? 60 : 0) +
+        (isPriority ? 40 : 0) +
+        (3 - Math.min(3, rev)) * 15;
+      return { word: w, score, isDue };
+    })
+    .filter((item) => item.isDue || (item.word.lists || []).includes(DEFAULT_LIST_NAME))
+    .sort((a, b) => {
+      if (b.score !== a.score) return b.score - a.score;
+      return String(b.word.createdAt || '').localeCompare(String(a.word.createdAt || ''));
+    })
+    .map((item) => item.word);
+}
+
 function rebuildFilteredWords(resetToFirst) {
   renderPlaylistSelect();
 
   let list = [];
   if (state.activeList === '__ALL__') {
     list = [...state.allWords];
+  } else if (state.activeList === '__SRS__') {
+    list = getSrsQueueWords();
   } else if (state.activeList === '__UNMASTERED__') {
     list = state.allWords.filter((w) => !(w.lists || []).includes(MASTERED_LIST_NAME));
   } else {
@@ -394,7 +432,7 @@ function rebuildFilteredWords(resetToFirst) {
 
   if (state.shuffleOrder) {
     list = shuffleArray(list);
-  } else {
+  } else if (state.activeList !== '__SRS__') {
     list = sortNewestFirst(list);
   }
 
@@ -597,11 +635,11 @@ stepMeaning.addEventListener('click', (e) => {
   }
   const w = getCurrentWord();
   if (!w || !w.meaningVi) return;
-  const text =
+  const chunks = engine.formatMeaningChunksForSpeech(
+    w.meaningVi,
     state.settings.speakMeaningPrefix === true
-      ? `Nghĩa tiếng Việt: ${w.meaningVi}`
-      : w.meaningVi;
-  engine.playSingleStep(w, 'meaning', text, 'vi', '', state.settings);
+  );
+  engine.playSingleStep(w, 'meaning', chunks.join('; '), 'vi', '', state.settings);
 });
 
 btnHideMeaning.addEventListener('click', (e) => {
@@ -905,6 +943,9 @@ document.getElementById('word-form').addEventListener('submit', async (e) => {
           res.word,
           ...state.allWords.filter((w) => w.id !== res.word.id && !String(w.id).startsWith('demo-')),
         ]);
+        if (res.lemmaChanged) {
+          audioStatusNote.textContent = `Đã chuẩn hóa từ gốc: ${res.word.word}`;
+        }
       }
       await window.DbCache.saveVocabSnapshot(state.allWords, state.lists);
     } else {

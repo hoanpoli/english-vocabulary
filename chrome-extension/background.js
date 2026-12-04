@@ -99,50 +99,113 @@ function cleanSelectedText(text) {
 
 async function quickLookup(word) {
   const clean = cleanSelectedText(word);
-  if (!clean) return { word: '', phonetic: '', partOfSpeech: '', meaningVi: '', audioUrl: '' };
+  if (!clean) return { word: '', baseWord: '', phonetic: '', partOfSpeech: '', meaningVi: '', audioUrl: '' };
 
-  const [dictRes, transRes] = await Promise.allSettled([
-    fetch(`https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(clean.toLowerCase())}`),
-    fetch(
-      `https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=vi&dt=t&dt=bd&q=${encodeURIComponent(
-        clean
-      )}`
-    ),
-  ]);
+  let baseWord = clean;
+  let dictJson = null;
+
+  try {
+    const dictRes = await fetch(
+      `https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(clean.toLowerCase())}`
+    );
+    if (dictRes.ok) {
+      dictJson = await dictRes.json();
+      const lemma = extractLemmaFromDict(dictJson, clean.toLowerCase());
+      if (lemma && lemma !== clean.toLowerCase()) {
+        baseWord = lemma;
+        const baseRes = await fetch(
+          `https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(baseWord)}`
+        );
+        if (baseRes.ok) dictJson = await baseRes.json();
+      }
+    }
+  } catch (_) {}
 
   let phonetic = '';
   let partOfSpeech = '';
   let audioUrl = '';
 
-  if (dictRes.status === 'fulfilled' && dictRes.value.ok) {
-    try {
-      const json = await dictRes.value.json();
-      if (Array.isArray(json) && json[0]) {
-        const entry = json[0];
-        phonetic = entry.phonetic || '';
-        if (Array.isArray(entry.phonetics)) {
-          for (const ph of entry.phonetics) {
-            if (!phonetic && ph.text) phonetic = ph.text;
-            if (!audioUrl && ph.audio) audioUrl = ph.audio;
-            if (ph.audio && ph.audio.includes('-us.mp3')) audioUrl = ph.audio;
-          }
-        }
-        if (Array.isArray(entry.meanings) && entry.meanings[0]) {
-          partOfSpeech = entry.meanings[0].partOfSpeech || '';
-        }
+  if (Array.isArray(dictJson) && dictJson[0]) {
+    const entry = dictJson[0];
+    phonetic = entry.phonetic || '';
+    if (Array.isArray(entry.phonetics)) {
+      for (const ph of entry.phonetics) {
+        if (!phonetic && ph.text) phonetic = ph.text;
+        if (!audioUrl && ph.audio) audioUrl = ph.audio;
+        if (ph.audio && ph.audio.includes('-us.mp3')) audioUrl = ph.audio;
       }
-    } catch (_) {}
+    }
+    if (Array.isArray(entry.meanings) && entry.meanings.length > 0) {
+      partOfSpeech = entry.meanings
+        .map((m) => m.partOfSpeech)
+        .filter(Boolean)
+        .slice(0, 3)
+        .join(', ');
+    }
   }
 
   let meaningVi = '';
-  if (transRes.status === 'fulfilled' && transRes.value.ok) {
-    try {
-      const tJson = await transRes.value.json();
-      meaningVi = (tJson && tJson[0] && tJson[0][0] && tJson[0][0][0]) || '';
-    } catch (_) {}
-  }
+  try {
+    const transRes = await fetch(
+      `https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=vi&dt=t&dt=bd&q=${encodeURIComponent(
+        baseWord
+      )}`
+    );
+    if (transRes.ok) {
+      const tJson = await transRes.json();
+      meaningVi = formatMultiMeaningPreview(tJson);
+    }
+  } catch (_) {}
 
-  return { word: clean, phonetic, partOfSpeech, meaningVi, audioUrl };
+  return { word: clean, baseWord, phonetic, partOfSpeech, meaningVi, audioUrl };
+}
+
+function extractLemmaFromDict(entries, lower) {
+  if (!Array.isArray(entries)) return '';
+  const regex =
+    /^(?:plural|simple past(?: tense)?(?: and past participle)?|past tense(?: and past participle)?|past participle|present participle|third-person singular(?: simple present)?(?: indicative)?|comparative|superlative)(?:\s+form)?\s+of\s+([a-z-]+)\b/i;
+  let found = '';
+  let nonForm = 0;
+  for (const e of entries) {
+    for (const m of e.meanings || []) {
+      for (const d of m.definitions || []) {
+        const def = String(d.definition || '').trim();
+        const match = def.match(regex);
+        if (match && match[1]) {
+          if (!found) found = match[1].toLowerCase();
+        } else if (def) {
+          nonForm++;
+        }
+      }
+    }
+  }
+  if (found && found !== lower && (nonForm === 0 || /s$/.test(lower))) {
+    return found;
+  }
+  return '';
+}
+
+function formatMultiMeaningPreview(tJson) {
+  const tagMap = { noun: 'n', verb: 'v', adjective: 'adj', adverb: 'adv' };
+  const primary = (tJson && tJson[0] && tJson[0][0] && tJson[0][0][0]) || '';
+  if (!Array.isArray(tJson && tJson[1]) || tJson[1].length === 0) return primary;
+
+  const groups = [];
+  for (const entry of tJson[1].slice(0, 3)) {
+    const pos = String((entry && entry[0]) || '').toLowerCase();
+    const terms = Array.isArray(entry && entry[1]) ? entry[1].slice(0, 3) : [];
+    if (terms.length > 0) {
+      groups.push({ tag: tagMap[pos] || pos, terms });
+    }
+  }
+  if (groups.length === 1) {
+    const list = [...groups[0].terms];
+    if (primary && !list.some((t) => t.toLowerCase() === primary.toLowerCase())) {
+      list.unshift(primary);
+    }
+    return list.slice(0, 4).join(', ');
+  }
+  return groups.map((g) => `(${g.tag}) ${g.terms.join(', ')}`).join(' • ') || primary;
 }
 
 async function saveWordToStore(payload) {
@@ -184,7 +247,13 @@ async function saveWordToStore(payload) {
       }
 
       await prependRecentWord(json.word);
-      return { ok: true, synced: true, word: json.word };
+      return {
+        ok: true,
+        synced: true,
+        word: json.word,
+        lemmaChanged: Boolean(json.lemmaChanged),
+        originalWord: json.originalWord || word,
+      };
     } catch (err) {
       // Fallback to pending queue if offline or network error
       const localRecord = await buildLocalWordRecord(word, payload);
@@ -214,7 +283,7 @@ async function buildLocalWordRecord(word, payload) {
   const quick = await quickLookup(word);
   return {
     id: `local-${Date.now()}`,
-    word,
+    word: quick.baseWord || word,
     phonetic: payload.phonetic || quick.phonetic || '',
     partOfSpeech: payload.partOfSpeech || quick.partOfSpeech || '',
     meaningVi: payload.meaningVi || quick.meaningVi || '',

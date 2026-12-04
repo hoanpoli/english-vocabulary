@@ -127,9 +127,11 @@ quickAddForm.addEventListener('submit', (e) => {
       btnSaveWord.textContent = 'Lưu & Tự động lấy nghĩa / ví dụ';
       if (res && res.ok) {
         addFeedback.className = 'feedback ok';
+        const savedWord = (res.word && res.word.word) || word;
+        const lemmaNote = res.lemmaChanged ? ` [từ gốc từ "${word}"]` : '';
         addFeedback.textContent = res.synced
-          ? `✅ Đã lưu "${word}" (${res.word.meaningVi || 'đã thêm'}) lên Google Sheets!`
-          : `💾 Đã lưu tạm "${word}" (vào Cài đặt để kết nối Google Sheets).`;
+          ? `✅ Đã lưu "${savedWord}"${lemmaNote} (${res.word.meaningVi || 'đã thêm'}) lên Google Sheets!`
+          : `💾 Đã lưu tạm "${savedWord}" (vào Cài đặt để kết nối Google Sheets).`;
         inputWord.value = '';
         inputContext.value = '';
         loadState();

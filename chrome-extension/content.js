@@ -195,14 +195,19 @@
       if (!res || !res.ok || !res.data) return;
       if (currentData.word !== word) return;
       const d = res.data;
+      currentData.baseWord = d.baseWord || word;
       currentData.phonetic = d.phonetic || '';
       currentData.partOfSpeech = d.partOfSpeech || '';
       currentData.meaningVi = d.meaningVi || '';
       currentData.audioUrl = d.audioUrl || '';
 
+      popoverEl.querySelector('#dd-pop-word').textContent =
+        d.baseWord && d.baseWord.toLowerCase() !== word.toLowerCase()
+          ? `${d.baseWord} ← ${word}`
+          : word;
       popoverEl.querySelector('#dd-pop-phonetic').textContent = d.phonetic || '';
       popoverEl.querySelector('#dd-pop-meaning').textContent = d.meaningVi
-        ? `${d.partOfSpeech ? `(${d.partOfSpeech}) ` : ''}${d.meaningVi}`
+        ? d.meaningVi
         : 'Chưa tìm thấy nghĩa tự động (vẫn có thể lưu để Sheets bổ sung)';
     });
   }
@@ -236,10 +241,6 @@
         type: 'SAVE_WORD',
         payload: {
           word: currentData.word,
-          phonetic: currentData.phonetic,
-          partOfSpeech: currentData.partOfSpeech,
-          meaningVi: currentData.meaningVi,
-          audioUrl: currentData.audioUrl,
           sourceUrl: window.location.href,
           sourceContext: currentData.sourceContext,
           lists: priorityChecked ? [DEFAULT_LIST_NAME] : [],
@@ -249,10 +250,12 @@
         saveBtn.disabled = false;
         if (res && res.ok) {
           hidePopover();
+          const savedName = (res.word && res.word.word) || currentData.word;
+          const lemmaNote = res.lemmaChanged ? ` (từ gốc từ "${currentData.word}")` : '';
           showToast(
             res.synced
-              ? `✅ Đã lưu "${currentData.word}" vào Google Sheets!`
-              : `💾 Đã lưu tạm "${currentData.word}" (hãy cấu hình Google Sheets URL trong Extension).`,
+              ? `✅ Đã lưu "${savedName}"${lemmaNote} lên Google Sheets!`
+              : `💾 Đã lưu tạm "${savedName}" (hãy cấu hình Google Sheets URL trong Extension).`,
             false
           );
         } else {

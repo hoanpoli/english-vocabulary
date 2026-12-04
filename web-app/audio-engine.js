@@ -92,20 +92,25 @@ class AudioEngine {
       });
     }
 
-    // 2. Vietnamese meaning (đọc trực tiếp nghĩa, không đọc chữ "Nghĩa tiếng Việt:" trừ khi bật tùy chọn)
+    // 2. Vietnamese meaning (đọc trực tiếp nghĩa, chuyển ký hiệu (n)/(v)... sang tiếng Việt tự nhiên)
     if (wordObj.meaningVi) {
-      const prefix = settings.speakMeaningPrefix === true ? 'Nghĩa tiếng Việt: ' : '';
-      items.push({
-        stepId: 'meaning',
-        text: `${prefix}${wordObj.meaningVi}`,
-        lang: 'vi',
-        audioUrl: '',
-        pauseAfterMs: basePause + 150,
+      const meaningChunks = this.formatMeaningChunksForSpeech(
+        wordObj.meaningVi,
+        settings.speakMeaningPrefix === true
+      );
+      meaningChunks.forEach((chunk, cIdx) => {
+        items.push({
+          stepId: 'meaning',
+          text: chunk,
+          lang: 'vi',
+          audioUrl: '',
+          pauseAfterMs: cIdx === meaningChunks.length - 1 ? basePause + 150 : 400,
+        });
       });
     }
 
     // 3. Example sentences (EN + VI) — ưu tiên giọng đọc người thật nếu có ex.audioUrl
-    const examples = Array.isArray(wordObj.examples) ? wordObj.examples.slice(0, 3) : [];
+    const examples = Array.isArray(wordObj.examples) ? wordObj.examples.slice(0, 4) : [];
     examples.forEach((ex, idx) => {
       if (ex && ex.en) {
         items.push({
@@ -113,7 +118,8 @@ class AudioEngine {
           text: ex.en,
           lang: 'en',
           audioUrl: ex.audioUrl || '',
-          pauseAfterMs: settings.speakExampleVi !== false && ex.vi ? 550 : basePause + 200,
+          // Nghỉ ~0.85s sau câu tiếng Anh để kịp nhẩm theo (Shadowing) trước khi nghe nghĩa
+          pauseAfterMs: settings.speakExampleVi !== false && ex.vi ? 850 : basePause + 300,
         });
       }
       if (settings.speakExampleVi !== false && ex && ex.vi) {
@@ -139,6 +145,37 @@ class AudioEngine {
     }
 
     return items;
+  }
+
+  formatMeaningChunksForSpeech(rawMeaning, withPrefix) {
+    const clean = String(rawMeaning || '')
+      .replace(/\(n\)/gi, 'danh từ:')
+      .replace(/\(v\)/gi, 'động từ:')
+      .replace(/\(adj\)/gi, 'tính từ:')
+      .replace(/\(adv\)/gi, 'trạng từ:')
+      .replace(/\(prep\)/gi, 'giới từ:')
+      .replace(/\(conj\)/gi, 'liên từ:')
+      .replace(/\(pron\)/gi, 'đại từ:')
+      .replace(/\(interj\)/gi, 'thán từ:')
+      .replace(/\s*•\s*/g, '; ')
+      .trim();
+
+    const fullText = withPrefix ? `Nghĩa tiếng Việt: ${clean}` : clean;
+    if (fullText.length <= 165) return [fullText];
+
+    const parts = fullText.split(/;\s*/).filter(Boolean);
+    const chunks = [];
+    let current = '';
+    for (const part of parts) {
+      if ((current + '; ' + part).length > 165 && current) {
+        chunks.push(current);
+        current = part;
+      } else {
+        current = current ? `${current}; ${part}` : part;
+      }
+    }
+    if (current) chunks.push(current);
+    return chunks.length ? chunks : [fullText.slice(0, 180)];
   }
 
   async ensureWordTrack(wordObj, config, settings) {
