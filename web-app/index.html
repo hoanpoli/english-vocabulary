@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="referrer" content="no-referrer" />
+  <meta name="theme-color" content="#090d16" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>DailyDictation — Luyện Nghe Từ Mới</title>
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" type="image/png" href="./icons/icon192.png" />
+  <link rel="apple-touch-icon" href="./icons/icon192.png" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Bar -->
+    <header class="topbar">
+      <div class="topbar-left">
+        <select id="playlist-select" class="playlist-select" aria-label="Chọn danh sách luyện nghe">
+          <option value="__ALL__">📚 Tất cả từ vựng</option>
+        </select>
+        <button id="btn-order" class="pill-btn" title="Thứ tự phát">🕒 Mới nhất</button>
+      </div>
+      <div class="topbar-right">
+        <button id="btn-open-add" class="icon-btn" title="Thêm từ mới">＋ Từ</button>
+        <button id="btn-open-queue" class="icon-btn" title="Danh sách từ">☰</button>
+        <button id="btn-open-settings" class="icon-btn" title="Cài đặt">⚙️</button>
+      </div>
+    </header>
+
+    <!-- Demo / Connection Banner -->
+    <div id="setup-banner" class="setup-banner" style="display:none;">
+      <div>
+        <strong>Chế độ dùng thử:</strong> Chưa gắn Google Sheets URL.
+      </div>
+      <button id="btn-banner-connect" class="banner-btn">Kết nối Sheets</button>
+    </div>
+
+    <!-- Main Player Card -->
+    <main class="main-area">
+      <div id="empty-state" class="card empty-card" style="display:none;">
+        <h2>Chưa có từ nào trong danh sách này</h2>
+        <p>Hãy thêm từ mới từ DailyDictation hoặc nhấn nút <strong>＋ Từ</strong> ở góc trên.</p>
+        <button id="btn-empty-add" class="primary-btn">＋ Thêm từ đầu tiên</button>
+      </div>
+
+      <article id="word-card" class="card word-card">
+        <div class="card-meta">
+          <span id="word-counter" class="meta-badge">Từ 1 / 1</span>
+          <span id="audio-status-note" class="audio-note">Chạm ▶ để luyện nghe</span>
+        </div>
+
+        <!-- Step 1: Word & Phonetic -->
+        <section id="step-word" class="speak-block word-block" role="button" tabindex="0" title="Nhấn để nghe phát âm từ">
+          <div class="word-row">
+            <h1 id="word-text" class="word-title">—</h1>
+            <span id="word-pos" class="pos-badge" style="display:none;"></span>
+          </div>
+          <div class="phonetic-row">
+            <span id="word-phonetic" class="phonetic-text"></span>
+            <span class="tap-hint">🔊 Nghe tiếng Anh</span>
+          </div>
+        </section>
+
+        <!-- Step 2: Vietnamese Meaning -->
+        <section id="step-meaning" class="speak-block meaning-block" role="button" tabindex="0" title="Nhấn để nghe nghĩa tiếng Việt">
+          <div class="block-label">NGHĨA TIẾNG VIỆT <span class="tap-hint">🔊 Nghe</span></div>
+          <div id="word-meaning" class="meaning-text">—</div>
+        </section>
+
+        <!-- Quick Playlist Actions -->
+        <div class="list-actions-row">
+          <button id="btn-toggle-priority" class="priority-btn">
+            ☆ Thêm vào "Luyện nghe nhiều"
+          </button>
+          <button id="btn-manage-lists" class="secondary-btn">📂 Danh sách</button>
+          <button id="btn-edit-word" class="secondary-btn">✏️</button>
+        </div>
+
+        <!-- Step 3+: Examples -->
+        <section class="examples-section">
+          <div class="block-label">VÍ DỤ THỰC TẾ / HỘI THOẠI</div>
+          <div id="examples-list" class="examples-list"></div>
+        </section>
+      </article>
+    </main>
+
+    <!-- Hidden native audio element for rock-solid background playback -->
+    <audio id="main-audio" playsinline preload="auto"></audio>
+
+    <!-- Bottom Driving Control Dock -->
+    <footer class="driving-dock">
+      <div class="dock-options">
+        <label class="toggle-chip">
+          <input type="checkbox" id="chk-auto-next" checked />
+          <span>🔁 Tự động chuyển từ</span>
+        </label>
+        <button id="btn-speed" class="speed-chip">⚡ 1.0x</button>
+        <button id="btn-wakelock" class="speed-chip" title="Giữ màn hình luôn sáng khi đặt trên giá đỡ">🔆 Màn hình: Tắt bình thường</button>
+      </div>
+
+      <div class="dock-controls">
+        <button id="btn-prev" class="nav-btn" aria-label="Từ trước">⏮ Trước</button>
+        <button id="btn-play-pause" class="play-btn" aria-label="Phát hoặc Tạm dừng">▶ Phát</button>
+        <button id="btn-next" class="nav-btn" aria-label="Từ tiếp theo">Tiếp ⏭</button>
+      </div>
+    </footer>
+  </div>
+
+  <!-- Modal: Add / Edit Word -->
+  <div id="modal-word" class="modal-backdrop" style="display:none;">
+    <div class="modal">
+      <div class="modal-header">
+        <h2 id="modal-word-title">Thêm từ mới</h2>
+        <button class="modal-close" data-close="modal-word">✕</button>
+      </div>
+      <form id="word-form" class="modal-body">
+        <input type="hidden" id="edit-word-id" />
+        <label class="field-label" for="form-word">Từ tiếng Anh *</label>
+        <input id="form-word" type="text" required placeholder="Ví dụ: resilient, compromise..." />
+
+        <label class="field-label" for="form-phonetic">Phiên âm IPA (để trống sẽ tự tra)</label>
+        <input id="form-phonetic" type="text" placeholder="/rɪˈzɪliənt/" />
+
+        <label class="field-label" for="form-meaning">Nghĩa tiếng Việt (để trống sẽ tự dịch)</label>
+        <input id="form-meaning" type="text" placeholder="kiên cường, đàn hồi..." />
+
+        <label class="field-label" for="form-context">Câu ví dụ thêm (nếu có)</label>
+        <textarea id="form-context" rows="2" placeholder="Nhập câu tiếng Anh thực tế nếu muốn lưu kèm..."></textarea>
+
+        <label class="toggle-chip" style="margin-top: 10px;">
+          <input type="checkbox" id="form-priority" />
+          <span>⭐ Thêm vào danh sách "Luyện nghe nhiều"</span>
+        </label>
+
+        <div class="modal-actions">
+          <button type="submit" id="btn-submit-word" class="primary-btn">Lưu từ</button>
+          <button type="button" id="btn-delete-word" class="danger-btn" style="display:none;">Xóa từ</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Queue & Lists -->
+  <div id="modal-queue" class="modal-backdrop" style="display:none;">
+    <div class="modal modal-tall">
+      <div class="modal-header">
+        <h2>Danh sách từ vựng (<span id="queue-count">0</span>)</h2>
+        <button class="modal-close" data-close="modal-queue">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="queue-toolbar">
+          <input id="queue-search" type="search" placeholder="Tìm từ hoặc nghĩa..." />
+          <button id="btn-sync-now" class="secondary-btn">↻ Đồng bộ</button>
+        </div>
+        <div class="create-list-row">
+          <input id="new-list-name" type="text" placeholder="Tên danh sách mới (VD: Phim Friends)..." />
+          <button id="btn-create-list" class="secondary-btn">＋ Tạo list</button>
+        </div>
+        <ul id="queue-list" class="queue-list"></ul>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Assign Word to Lists -->
+  <div id="modal-assign-lists" class="modal-backdrop" style="display:none;">
+    <div class="modal">
+      <div class="modal-header">
+        <h2>Chọn danh sách cho "<span id="assign-word-name"></span>"</h2>
+        <button class="modal-close" data-close="modal-assign-lists">✕</button>
+      </div>
+      <div class="modal-body">
+        <div id="assign-lists-container" class="assign-lists"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Settings -->
+  <div id="modal-settings" class="modal-backdrop" style="display:none;">
+    <div class="modal modal-tall">
+      <div class="modal-header">
+        <h2>Cài đặt & Kết nối Sheets</h2>
+        <button class="modal-close" data-close="modal-settings">✕</button>
+      </div>
+      <form id="settings-form" class="modal-body">
+        <label class="field-label" for="set-api-url">Google Apps Script Web App URL</label>
+        <input id="set-api-url" type="url" placeholder="https://script.google.com/macros/s/.../exec" />
+
+        <label class="field-label" for="set-api-token">Mã Token bảo mật (nếu có)</label>
+        <input id="set-api-token" type="password" placeholder="Để trống nếu không đặt API_SECRET" />
+
+        <hr class="divider" />
+
+        <label class="field-label" for="set-repeats">Số lần đọc lại từ tiếng Anh</label>
+        <select id="set-repeats">
+          <option value="1">1 lần</option>
+          <option value="2" selected>2 lần (Khuyên dùng khi lái xe)</option>
+          <option value="3">3 lần</option>
+        </select>
+
+        <label class="field-label" for="set-pause">Khoảng nghỉ giữa các phần</label>
+        <select id="set-pause">
+          <option value="450">Ngắn (0.45 giây)</option>
+          <option value="700" selected>Vừa (0.7 giây)</option>
+          <option value="1100">Dài để nhẩm theo (1.1 giây)</option>
+        </select>
+
+        <label class="toggle-chip" style="margin-top: 10px;">
+          <input type="checkbox" id="set-speak-prefix" checked />
+          <span>Đọc chữ "Nghĩa tiếng Việt:" trước khi đọc nghĩa</span>
+        </label>
+
+        <label class="toggle-chip" style="margin-top: 8px;">
+          <input type="checkbox" id="set-speak-ex-vi" checked />
+          <span>Đọc luôn nghĩa tiếng Việt của câu ví dụ</span>
+        </label>
+
+        <div class="modal-actions">
+          <button type="submit" class="primary-btn">Lưu & Đồng bộ ngay</button>
+          <button type="button" id="btn-copy-phone-link" class="secondary-btn">📱 Copy link mở nhanh trên điện thoại</button>
+        </div>
+        <p id="settings-msg" class="settings-msg"></p>
+      </form>
+    </div>
+  </div>
+
+  <script src="./db-cache.js"></script>
+  <script src="./audio-engine.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>

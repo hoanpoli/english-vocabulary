@@ -1,0 +1,925 @@
+const DEFAULT_LIST_NAME = 'Luyện nghe nhiều';
+const STORAGE_CONFIG_KEY = 'dd_vocab_config_v1';
+const STORAGE_SETTINGS_KEY = 'dd_vocab_settings_v1';
+const SPEED_OPTIONS = [0.75, 0.85, 1.0, 1.15, 1.25];
+
+const DEMO_WORDS = [
+  {
+    id: 'demo-1',
+    word: 'resilient',
+    phonetic: '/rɪˈzɪliənt/',
+    partOfSpeech: 'adjective',
+    meaningVi: 'kiên cường, mau hồi phục, bền bỉ',
+    audioUrl: 'https://api.dictionaryapi.dev/media/pronunciations/en/resilient-us.mp3',
+    lists: [DEFAULT_LIST_NAME],
+    examples: [
+      {
+        en: 'You are much more resilient than you think.',
+        vi: 'Bạn kiên cường hơn bạn nghĩ nhiều đấy.',
+        source: 'Hội thoại thực tế',
+      },
+      {
+        en: 'Kids are surprisingly resilient after big changes.',
+        vi: 'Trẻ con thích nghi nhanh một cách đáng ngạc nhiên sau những thay đổi lớn.',
+        source: 'Hội thoại thực tế',
+      },
+      {
+        en: 'We need to build a more resilient supply chain.',
+        vi: 'Chúng ta cần xây dựng chuỗi cung ứng bền vững hơn.',
+        source: 'DailyDictation',
+      },
+    ],
+    createdAt: new Date().toISOString(),
+  },
+  {
+    id: 'demo-2',
+    word: 'figure out',
+    phonetic: '/ˈfɪɡjər aʊt/',
+    partOfSpeech: 'phrasal verb',
+    meaningVi: 'tìm ra, hiểu ra, giải quyết được',
+    audioUrl: '',
+    lists: [DEFAULT_LIST_NAME],
+    examples: [
+      {
+        en: "Don't worry, we'll figure it out together.",
+        vi: 'Đừng lo, chúng ta sẽ cùng nhau tìm ra cách giải quyết.',
+        source: 'Phim & Hội thoại',
+      },
+      {
+        en: "I still haven't figured out why the app crashed.",
+        vi: 'Tôi vẫn chưa hiểu tại sao ứng dụng lại bị sập.',
+        source: 'Hội thoại thực tế',
+      },
+    ],
+    createdAt: new Date(Date.now() - 60000).toISOString(),
+  },
+  {
+    id: 'demo-3',
+    word: 'compromise',
+    phonetic: '/ˈkɒmprəmaɪz/',
+    partOfSpeech: 'noun / verb',
+    meaningVi: 'sự thỏa hiệp, nhân nhượng',
+    audioUrl: 'https://api.dictionaryapi.dev/media/pronunciations/en/compromise-us.mp3',
+    lists: [],
+    examples: [
+      {
+        en: 'Why don’t we reach a fair compromise?',
+        vi: 'Tại sao chúng ta không đạt một sự thỏa hiệp công bằng nhỉ?',
+        source: 'Hội thoại thực tế',
+      },
+      {
+        en: 'Good relationships always involve some compromise.',
+        vi: 'Những mối quan hệ tốt đẹp luôn cần có sự nhường nhịn.',
+        source: 'DailyDictation',
+      },
+    ],
+    createdAt: new Date(Date.now() - 120000).toISOString(),
+  },
+];
+
+const state = {
+  allWords: [],
+  lists: [{ id: 'default', name: DEFAULT_LIST_NAME }],
+  activeList: '__ALL__',
+  shuffleOrder: false,
+  filteredWords: [],
+  currentIndex: 0,
+  isPlaying: false,
+  wakeLock: null,
+  config: loadJsonStorage(STORAGE_CONFIG_KEY, { apiUrl: '', apiToken: '' }),
+  settings: loadJsonStorage(STORAGE_SETTINGS_KEY, {
+    autoNext: true,
+    playbackRate: 1.0,
+    wordRepeats: 2,
+    pauseMs: 700,
+    speakMeaningPrefix: true,
+    speakExampleVi: true,
+  }),
+};
+
+// DOM Elements
+const playlistSelect = document.getElementById('playlist-select');
+const btnOrder = document.getElementById('btn-order');
+const setupBanner = document.getElementById('setup-banner');
+const emptyState = document.getElementById('empty-state');
+const wordCard = document.getElementById('word-card');
+
+const wordCounter = document.getElementById('word-counter');
+const audioStatusNote = document.getElementById('audio-status-note');
+const stepWord = document.getElementById('step-word');
+const stepMeaning = document.getElementById('step-meaning');
+const wordTextEl = document.getElementById('word-text');
+const wordPosEl = document.getElementById('word-pos');
+const wordPhoneticEl = document.getElementById('word-phonetic');
+const wordMeaningEl = document.getElementById('word-meaning');
+const examplesListEl = document.getElementById('examples-list');
+
+const btnTogglePriority = document.getElementById('btn-toggle-priority');
+const btnManageLists = document.getElementById('btn-manage-lists');
+const btnEditWord = document.getElementById('btn-edit-word');
+
+const chkAutoNext = document.getElementById('chk-auto-next');
+const btnSpeed = document.getElementById('btn-speed');
+const btnWakeLock = document.getElementById('btn-wakelock');
+const btnPrev = document.getElementById('btn-prev');
+const btnPlayPause = document.getElementById('btn-play-pause');
+const btnNext = document.getElementById('btn-next');
+
+const mainAudio = document.getElementById('main-audio');
+const engine = new AudioEngine(mainAudio);
+
+function loadJsonStorage(key, fallback) {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? { ...fallback, ...JSON.parse(raw) } : { ...fallback };
+  } catch (_) {
+    return { ...fallback };
+  }
+}
+
+function saveConfig() {
+  localStorage.setItem(STORAGE_CONFIG_KEY, JSON.stringify(state.config));
+}
+
+function saveSettings() {
+  localStorage.setItem(STORAGE_SETTINGS_KEY, JSON.stringify(state.settings));
+}
+
+function readHashCredentials() {
+  if (!window.location.hash || window.location.hash.length < 2) return;
+  try {
+    const params = new URLSearchParams(window.location.hash.slice(1));
+    const api = params.get('api');
+    const token = params.get('token');
+    if (api) {
+      state.config.apiUrl = api.trim();
+      state.config.apiToken = (token || '').trim();
+      saveConfig();
+      history.replaceState(null, '', window.location.pathname + window.location.search);
+    }
+  } catch (_) {}
+}
+
+function setupAudioEngineCallbacks() {
+  engine.onStepChange = (stepId) => {
+    stepWord.classList.toggle('speaking', stepId === 'word');
+    stepMeaning.classList.toggle('speaking', stepId === 'meaning');
+    document.querySelectorAll('.example-item').forEach((el) => {
+      el.classList.toggle('speaking', el.dataset.stepId === stepId);
+    });
+  };
+
+  engine.onStateChange = (playing) => {
+    state.isPlaying = playing;
+    btnPlayPause.textContent = playing ? '⏸ Tạm dừng' : '▶ Phát';
+    btnPlayPause.classList.toggle('playing', playing);
+  };
+
+  engine.onStatusNote = (msg) => {
+    audioStatusNote.textContent = msg;
+  };
+
+  engine.onWordEnded = () => {
+    const cur = getCurrentWord();
+    if (cur && state.config.apiUrl && !String(cur.id).startsWith('demo-')) {
+      apiPost('markReviewed', { id: cur.id }).catch(() => {});
+    }
+
+    if (state.settings.autoNext && state.filteredWords.length > 0) {
+      moveNext(true);
+    } else {
+      state.isPlaying = false;
+      btnPlayPause.textContent = '▶ Phát';
+      btnPlayPause.classList.remove('playing');
+    }
+  };
+
+  if ('mediaSession' in navigator) {
+    try {
+      navigator.mediaSession.setActionHandler('play', () => startOrResumePlayback());
+      navigator.mediaSession.setActionHandler('pause', () => engine.pause());
+      navigator.mediaSession.setActionHandler('nexttrack', () => moveNext(true));
+      navigator.mediaSession.setActionHandler('previoustrack', () => movePrev(true));
+    } catch (_) {}
+  }
+}
+
+async function init() {
+  readHashCredentials();
+  setupAudioEngineCallbacks();
+  syncSettingsUI();
+
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('./sw.js').catch(() => {});
+  }
+
+  // Load instant cached snapshot first
+  const cached = await window.DbCache.loadVocabSnapshot();
+  if (cached && Array.isArray(cached.words) && cached.words.length > 0) {
+    state.allWords = sortNewestFirst(cached.words);
+    state.lists = ensureDefaultListIn(cached.lists || []);
+  } else if (!state.config.apiUrl) {
+    state.allWords = sortNewestFirst(DEMO_WORDS);
+    state.lists = [{ id: 'default', name: DEFAULT_LIST_NAME }];
+  }
+
+  updateBannerVisibility();
+  rebuildFilteredWords(true);
+
+  if (state.config.apiUrl) {
+    await syncFromServer(true);
+  }
+}
+
+function ensureDefaultListIn(lists) {
+  const arr = Array.isArray(lists) ? [...lists] : [];
+  if (!arr.some((l) => l.name === DEFAULT_LIST_NAME)) {
+    arr.unshift({ id: 'default', name: DEFAULT_LIST_NAME });
+  }
+  return arr;
+}
+
+function sortNewestFirst(words) {
+  return [...words].sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+}
+
+function updateBannerVisibility() {
+  setupBanner.style.display = state.config.apiUrl ? 'none' : 'flex';
+}
+
+async function syncFromServer(keepOnFirstWord) {
+  if (!state.config.apiUrl) return { ok: false, error: 'Chưa có URL Apps Script' };
+
+  try {
+    audioStatusNote.textContent = 'Đang đồng bộ từ Google Sheets...';
+    const url = new URL(state.config.apiUrl);
+    url.searchParams.set('action', 'getAll');
+    if (state.config.apiToken) url.searchParams.set('token', state.config.apiToken);
+
+    const res = await fetch(url.toString());
+    const json = await res.json();
+    if (!json.ok) {
+      audioStatusNote.textContent = `Lỗi đồng bộ: ${json.error}`;
+      return json;
+    }
+
+    state.allWords = sortNewestFirst(json.words || []);
+    state.lists = ensureDefaultListIn(json.lists || []);
+    await window.DbCache.saveVocabSnapshot(state.allWords, state.lists);
+
+    rebuildFilteredWords(keepOnFirstWord);
+    audioStatusNote.textContent = `Đã đồng bộ ${state.allWords.length} từ`;
+
+    // Preload top 2 words in background if connected
+    preloadUpcoming(0);
+    return { ok: true, count: state.allWords.length };
+  } catch (err) {
+    audioStatusNote.textContent = 'Đang dùng dữ liệu đã lưu trên máy';
+    return { ok: false, error: err.message };
+  }
+}
+
+async function apiPost(action, payload) {
+  if (!state.config.apiUrl) {
+    throw new Error('Chưa kết nối Google Apps Script URL');
+  }
+  const res = await fetch(state.config.apiUrl, {
+    method: 'POST',
+    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+    body: JSON.stringify({
+      action,
+      token: state.config.apiToken || '',
+      ...payload,
+    }),
+  });
+  const json = await res.json();
+  if (!json.ok) throw new Error(json.error || 'Lỗi API');
+  return json;
+}
+
+function renderPlaylistSelect() {
+  const prevValue = state.activeList;
+  playlistSelect.innerHTML = '';
+
+  const allOpt = document.createElement('option');
+  allOpt.value = '__ALL__';
+  allOpt.textContent = `📚 Tất cả (${state.allWords.length})`;
+  playlistSelect.appendChild(allOpt);
+
+  for (const list of state.lists) {
+    const count = state.allWords.filter((w) => (w.lists || []).includes(list.name)).length;
+    const opt = document.createElement('option');
+    opt.value = list.name;
+    opt.textContent = `⭐ ${list.name} (${count})`;
+    playlistSelect.appendChild(opt);
+  }
+
+  playlistSelect.value = [...playlistSelect.options].some((o) => o.value === prevValue)
+    ? prevValue
+    : '__ALL__';
+  state.activeList = playlistSelect.value;
+}
+
+function rebuildFilteredWords(resetToFirst) {
+  renderPlaylistSelect();
+
+  let list =
+    state.activeList === '__ALL__'
+      ? [...state.allWords]
+      : state.allWords.filter((w) => (w.lists || []).includes(state.activeList));
+
+  if (state.shuffleOrder) {
+    list = shuffleArray(list);
+  } else {
+    list = sortNewestFirst(list);
+  }
+
+  const prevId = !resetToFirst && getCurrentWord() ? getCurrentWord().id : null;
+  state.filteredWords = list;
+
+  if (resetToFirst || !prevId) {
+    state.currentIndex = 0;
+  } else {
+    const idx = state.filteredWords.findIndex((w) => w.id === prevId);
+    state.currentIndex = idx >= 0 ? idx : 0;
+  }
+
+  renderCurrentWord();
+}
+
+function shuffleArray(arr) {
+  const copy = [...arr];
+  for (let i = copy.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  return copy;
+}
+
+function getCurrentWord() {
+  return state.filteredWords[state.currentIndex] || null;
+}
+
+function renderCurrentWord() {
+  const word = getCurrentWord();
+  if (!word) {
+    emptyState.style.display = 'block';
+    wordCard.style.display = 'none';
+    return;
+  }
+
+  emptyState.style.display = 'none';
+  wordCard.style.display = 'block';
+
+  const orderLabel = state.shuffleOrder ? 'Ngẫu nhiên' : state.currentIndex === 0 ? 'Mới thêm gần nhất' : 'Mới nhất';
+  wordCounter.textContent = `Từ ${state.currentIndex + 1} / ${state.filteredWords.length} • ${orderLabel}`;
+
+  wordTextEl.textContent = word.word;
+  if (word.partOfSpeech) {
+    wordPosEl.textContent = word.partOfSpeech;
+    wordPosEl.style.display = 'inline-block';
+  } else {
+    wordPosEl.style.display = 'none';
+  }
+  wordPhoneticEl.textContent = word.phonetic || '(chưa có phiên âm)';
+  wordMeaningEl.textContent = word.meaningVi || '(chưa có nghĩa tiếng Việt)';
+
+  const inPriority = (word.lists || []).includes(DEFAULT_LIST_NAME);
+  btnTogglePriority.classList.toggle('active', inPriority);
+  btnTogglePriority.textContent = inPriority
+    ? `⭐ Đang trong "${DEFAULT_LIST_NAME}"`
+    : `☆ Thêm vào "${DEFAULT_LIST_NAME}"`;
+
+  // Render examples
+  examplesListEl.innerHTML = '';
+  const examples = Array.isArray(word.examples) ? word.examples : [];
+  if (examples.length === 0) {
+    examplesListEl.innerHTML =
+      '<div class="example-item"><div class="example-vi">Chưa có câu ví dụ cho từ này. Nhấn ✏️ để thêm.</div></div>';
+  } else {
+    examples.forEach((ex, idx) => {
+      const div = document.createElement('div');
+      div.className = 'example-item';
+      div.dataset.stepId = `example-${idx}`;
+
+      const top = document.createElement('div');
+      top.className = 'example-top';
+      const src = document.createElement('span');
+      src.className = 'example-source';
+      src.textContent = `💬 ${ex.source || 'Hội thoại thực tế'}`;
+      const hint = document.createElement('span');
+      hint.className = 'tap-hint';
+      hint.textContent = '🔊 Nghe câu';
+      top.appendChild(src);
+      top.appendChild(hint);
+
+      const en = document.createElement('div');
+      en.className = 'example-en';
+      en.innerHTML = highlightTargetWord(ex.en || '', word.word);
+
+      div.appendChild(top);
+      div.appendChild(en);
+
+      if (ex.vi) {
+        const vi = document.createElement('div');
+        vi.className = 'example-vi';
+        vi.textContent = ex.vi;
+        div.appendChild(vi);
+      }
+
+      div.addEventListener('click', () => {
+        engine.playSingleStep(word, `example-${idx}`, ex.en, 'en', '', state.settings);
+      });
+
+      examplesListEl.appendChild(div);
+    });
+  }
+
+  engine.updateMediaSessionMetadata(word);
+}
+
+function highlightTargetWord(sentence, targetWord) {
+  const esc = escapeHtml(sentence);
+  const cleanTarget = String(targetWord || '').trim();
+  if (!cleanTarget) return esc;
+  try {
+    const escapedRegex = cleanTarget.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return esc.replace(new RegExp(`(${escapedRegex})`, 'gi'), '<mark>$1</mark>');
+  } catch (_) {
+    return esc;
+  }
+}
+
+function escapeHtml(str) {
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function preloadUpcoming(fromIndex) {
+  if (!state.config.apiUrl || state.filteredWords.length === 0) return;
+  for (let offset = 1; offset <= 2; offset++) {
+    const idx = (fromIndex + offset) % state.filteredWords.length;
+    const w = state.filteredWords[idx];
+    if (w) engine.preloadWord(w, state.config, state.settings);
+  }
+}
+
+async function startOrResumePlayback() {
+  const word = getCurrentWord();
+  if (!word) return;
+  engine.unlockAudio();
+  preloadUpcoming(state.currentIndex);
+  await engine.playWord(word, state.config, state.settings);
+}
+
+function moveNext(autoPlay) {
+  if (state.filteredWords.length === 0) return;
+  state.currentIndex = (state.currentIndex + 1) % state.filteredWords.length;
+  renderCurrentWord();
+  if (autoPlay || state.isPlaying) {
+    startOrResumePlayback();
+  }
+}
+
+function movePrev(autoPlay) {
+  if (state.filteredWords.length === 0) return;
+  state.currentIndex =
+    (state.currentIndex - 1 + state.filteredWords.length) % state.filteredWords.length;
+  renderCurrentWord();
+  if (autoPlay || state.isPlaying) {
+    startOrResumePlayback();
+  }
+}
+
+// Event bindings
+btnPlayPause.addEventListener('click', () => {
+  if (state.isPlaying) {
+    engine.pause();
+  } else if (mainAudio.src && mainAudio.paused && mainAudio.currentTime > 0 && !mainAudio.ended) {
+    engine.resume(state.settings);
+  } else {
+    startOrResumePlayback();
+  }
+});
+
+btnNext.addEventListener('click', () => moveNext(true));
+btnPrev.addEventListener('click', () => movePrev(true));
+
+stepWord.addEventListener('click', () => {
+  const w = getCurrentWord();
+  if (!w) return;
+  engine.playSingleStep(w, 'word', w.word, 'en', w.audioUrl, state.settings);
+});
+
+stepMeaning.addEventListener('click', () => {
+  const w = getCurrentWord();
+  if (!w || !w.meaningVi) return;
+  const text =
+    state.settings.speakMeaningPrefix !== false
+      ? `Nghĩa tiếng Việt: ${w.meaningVi}`
+      : w.meaningVi;
+  engine.playSingleStep(w, 'meaning', text, 'vi', '', state.settings);
+});
+
+playlistSelect.addEventListener('change', () => {
+  state.activeList = playlistSelect.value;
+  engine.stop();
+  rebuildFilteredWords(true);
+});
+
+btnOrder.addEventListener('click', () => {
+  state.shuffleOrder = !state.shuffleOrder;
+  btnOrder.textContent = state.shuffleOrder ? '🔀 Ngẫu nhiên' : '🕒 Mới nhất';
+  engine.stop();
+  rebuildFilteredWords(true);
+});
+
+chkAutoNext.addEventListener('change', () => {
+  state.settings.autoNext = chkAutoNext.checked;
+  saveSettings();
+});
+
+btnSpeed.addEventListener('click', () => {
+  const curIdx = SPEED_OPTIONS.indexOf(Number(state.settings.playbackRate));
+  const nextSpeed = SPEED_OPTIONS[(curIdx + 1) % SPEED_OPTIONS.length];
+  state.settings.playbackRate = nextSpeed;
+  saveSettings();
+  btnSpeed.textContent = `⚡ ${nextSpeed}x`;
+  engine.setPlaybackRate(nextSpeed);
+});
+
+btnWakeLock.addEventListener('click', async () => {
+  if (!('wakeLock' in navigator)) {
+    alert('Trình duyệt này không hỗ trợ giữ sáng màn hình. Bạn vẫn có thể tắt màn hình để nghe bình thường!');
+    return;
+  }
+  if (state.wakeLock) {
+    await state.wakeLock.release().catch(() => {});
+    state.wakeLock = null;
+    btnWakeLock.classList.remove('active');
+    btnWakeLock.textContent = '🔆 Màn hình: Tắt bình thường';
+  } else {
+    try {
+      state.wakeLock = await navigator.wakeLock.request('screen');
+      btnWakeLock.classList.add('active');
+      btnWakeLock.textContent = '🔆 Đang giữ sáng màn hình';
+      state.wakeLock.addEventListener('release', () => {
+        state.wakeLock = null;
+        btnWakeLock.classList.remove('active');
+        btnWakeLock.textContent = '🔆 Màn hình: Tắt bình thường';
+      });
+    } catch (_) {}
+  }
+});
+
+// Toggle priority list ("Luyện nghe nhiều")
+btnTogglePriority.addEventListener('click', async () => {
+  const word = getCurrentWord();
+  if (!word) return;
+  const exists = (word.lists || []).includes(DEFAULT_LIST_NAME);
+  const nextAdd = !exists;
+
+  // Optimistic local update
+  word.lists = nextAdd
+    ? [...new Set([...(word.lists || []), DEFAULT_LIST_NAME])]
+    : (word.lists || []).filter((l) => l !== DEFAULT_LIST_NAME);
+  renderCurrentWord();
+  renderPlaylistSelect();
+  await window.DbCache.saveVocabSnapshot(state.allWords, state.lists);
+
+  if (state.config.apiUrl && !String(word.id).startsWith('demo-')) {
+    try {
+      await apiPost('toggleWordList', {
+        id: word.id,
+        listName: DEFAULT_LIST_NAME,
+        add: nextAdd,
+      });
+    } catch (err) {
+      audioStatusNote.textContent = `Lỗi lưu danh sách: ${err.message}`;
+    }
+  }
+});
+
+// Modal helpers
+function openModal(id) {
+  document.getElementById(id).style.display = 'flex';
+}
+function closeModal(id) {
+  document.getElementById(id).style.display = 'none';
+}
+document.querySelectorAll('[data-close]').forEach((btn) => {
+  btn.addEventListener('click', () => closeModal(btn.dataset.close));
+});
+
+// Add / Edit word modal
+const modalWordTitle = document.getElementById('modal-word-title');
+const editWordId = document.getElementById('edit-word-id');
+const formWord = document.getElementById('form-word');
+const formPhonetic = document.getElementById('form-phonetic');
+const formMeaning = document.getElementById('form-meaning');
+const formContext = document.getElementById('form-context');
+const formPriority = document.getElementById('form-priority');
+const btnSubmitWord = document.getElementById('btn-submit-word');
+const btnDeleteWord = document.getElementById('btn-delete-word');
+
+function openAddWordModal() {
+  modalWordTitle.textContent = 'Thêm từ mới';
+  editWordId.value = '';
+  formWord.value = '';
+  formPhonetic.value = '';
+  formMeaning.value = '';
+  formContext.value = '';
+  formPriority.checked = state.activeList === DEFAULT_LIST_NAME;
+  btnDeleteWord.style.display = 'none';
+  openModal('modal-word');
+}
+
+document.getElementById('btn-open-add').addEventListener('click', openAddWordModal);
+document.getElementById('btn-empty-add').addEventListener('click', openAddWordModal);
+
+btnEditWord.addEventListener('click', () => {
+  const w = getCurrentWord();
+  if (!w) return;
+  modalWordTitle.textContent = `Sửa từ "${w.word}"`;
+  editWordId.value = w.id;
+  formWord.value = w.word;
+  formPhonetic.value = w.phonetic || '';
+  formMeaning.value = w.meaningVi || '';
+  formContext.value = (w.examples && w.examples[0] && w.examples[0].en) || '';
+  formPriority.checked = (w.lists || []).includes(DEFAULT_LIST_NAME);
+  btnDeleteWord.style.display = 'inline-block';
+  openModal('modal-word');
+});
+
+document.getElementById('word-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const id = editWordId.value.trim();
+  const word = formWord.value.trim();
+  if (!word) return;
+
+  btnSubmitWord.disabled = true;
+  btnSubmitWord.textContent = 'Đang lưu & tự động lấy ví dụ...';
+
+  try {
+    if (state.config.apiUrl) {
+      if (id && !id.startsWith('demo-')) {
+        const existing = state.allWords.find((w) => w.id === id);
+        const lists = formPriority.checked
+          ? [...new Set([...((existing && existing.lists) || []), DEFAULT_LIST_NAME])]
+          : ((existing && existing.lists) || []).filter((l) => l !== DEFAULT_LIST_NAME);
+
+        let examples = existing && existing.examples ? [...existing.examples] : [];
+        const ctx = formContext.value.trim();
+        if (ctx && (!examples[0] || examples[0].en !== ctx)) {
+          examples.unshift({ en: ctx, vi: '', source: 'Tự thêm' });
+        }
+
+        const res = await apiPost('updateWord', {
+          id,
+          word,
+          phonetic: formPhonetic.value.trim(),
+          meaningVi: formMeaning.value.trim(),
+          examples: examples.slice(0, 3),
+          lists,
+        });
+        const idx = state.allWords.findIndex((w) => w.id === id);
+        if (idx >= 0) state.allWords[idx] = res.word;
+      } else {
+        const res = await apiPost('addWord', {
+          word,
+          phonetic: formPhonetic.value.trim(),
+          meaningVi: formMeaning.value.trim(),
+          sourceContext: formContext.value.trim(),
+          lists: formPriority.checked ? [DEFAULT_LIST_NAME] : [],
+          autoEnrich: true,
+        });
+        state.allWords = sortNewestFirst([
+          res.word,
+          ...state.allWords.filter((w) => w.id !== res.word.id && !String(w.id).startsWith('demo-')),
+        ]);
+      }
+      await window.DbCache.saveVocabSnapshot(state.allWords, state.lists);
+    } else {
+      // Local demo save
+      const newObj = {
+        id: id || `local-${Date.now()}`,
+        word,
+        phonetic: formPhonetic.value.trim(),
+        meaningVi: formMeaning.value.trim() || '(chưa nhập nghĩa)',
+        examples: formContext.value.trim()
+          ? [{ en: formContext.value.trim(), vi: '', source: 'Tự thêm' }]
+          : [],
+        lists: formPriority.checked ? [DEFAULT_LIST_NAME] : [],
+        createdAt: new Date().toISOString(),
+      };
+      state.allWords = sortNewestFirst([
+        newObj,
+        ...state.allWords.filter((w) => w.id !== newObj.id),
+      ]);
+      await window.DbCache.saveVocabSnapshot(state.allWords, state.lists);
+    }
+
+    closeModal('modal-word');
+    rebuildFilteredWords(!id);
+  } catch (err) {
+    alert(`Lỗi lưu từ: ${err.message}`);
+  } finally {
+    btnSubmitWord.disabled = false;
+    btnSubmitWord.textContent = 'Lưu từ';
+  }
+});
+
+btnDeleteWord.addEventListener('click', async () => {
+  const id = editWordId.value.trim();
+  if (!id || !confirm('Bạn chắc chắn muốn xóa từ này?')) return;
+  try {
+    if (state.config.apiUrl && !id.startsWith('demo-')) {
+      await apiPost('deleteWord', { id });
+    }
+    state.allWords = state.allWords.filter((w) => w.id !== id);
+    await window.DbCache.saveVocabSnapshot(state.allWords, state.lists);
+    closeModal('modal-word');
+    rebuildFilteredWords(false);
+  } catch (err) {
+    alert(`Lỗi xóa từ: ${err.message}`);
+  }
+});
+
+// Queue & Custom Lists Modal
+const queueSearch = document.getElementById('queue-search');
+const queueListEl = document.getElementById('queue-list');
+const queueCountEl = document.getElementById('queue-count');
+
+document.getElementById('btn-open-queue').addEventListener('click', () => {
+  renderQueueModal();
+  openModal('modal-queue');
+});
+
+queueSearch.addEventListener('input', () => renderQueueModal());
+
+document.getElementById('btn-sync-now').addEventListener('click', async () => {
+  await syncFromServer(false);
+  renderQueueModal();
+});
+
+document.getElementById('btn-create-list').addEventListener('click', async () => {
+  const input = document.getElementById('new-list-name');
+  const name = input.value.trim();
+  if (!name) return;
+  try {
+    if (state.config.apiUrl) {
+      await apiPost('createList', { name });
+    }
+    state.lists = ensureDefaultListIn([...state.lists, { id: `l-${Date.now()}`, name }]);
+    await window.DbCache.saveVocabSnapshot(state.allWords, state.lists);
+    input.value = '';
+    renderPlaylistSelect();
+    alert(`Đã tạo danh sách "${name}"!`);
+  } catch (err) {
+    alert(`Lỗi tạo danh sách: ${err.message}`);
+  }
+});
+
+function renderQueueModal() {
+  const q = queueSearch.value.trim().toLowerCase();
+  const items = state.filteredWords.filter(
+    (w) =>
+      !q ||
+      w.word.toLowerCase().includes(q) ||
+      String(w.meaningVi || '')
+        .toLowerCase()
+        .includes(q)
+  );
+  queueCountEl.textContent = items.length;
+  queueListEl.innerHTML = '';
+
+  const current = getCurrentWord();
+  items.forEach((w) => {
+    const li = document.createElement('li');
+    li.className = `queue-item${current && current.id === w.id ? ' current' : ''}`;
+    li.innerHTML = `
+      <div>
+        <div class="queue-word">${escapeHtml(w.word)} <span style="color:#94a3b8;font-weight:400;font-size:12px;">${escapeHtml(w.phonetic || '')}</span></div>
+        <div class="queue-meaning">${escapeHtml(w.meaningVi || '')}</div>
+      </div>
+      <div style="font-size:12px;color:#facc15;">${(w.lists || []).length ? '⭐ ' + escapeHtml(w.lists.join(', ')) : ''}</div>
+    `;
+    li.addEventListener('click', () => {
+      const idx = state.filteredWords.findIndex((x) => x.id === w.id);
+      if (idx >= 0) {
+        state.currentIndex = idx;
+        renderCurrentWord();
+        closeModal('modal-queue');
+        startOrResumePlayback();
+      }
+    });
+    queueListEl.appendChild(li);
+  });
+}
+
+// Assign word to multiple lists modal
+btnManageLists.addEventListener('click', () => {
+  const w = getCurrentWord();
+  if (!w) return;
+  document.getElementById('assign-word-name').textContent = w.word;
+  const container = document.getElementById('assign-lists-container');
+  container.innerHTML = '';
+
+  state.lists.forEach((list) => {
+    const row = document.createElement('label');
+    row.className = 'assign-row';
+    const checked = (w.lists || []).includes(list.name);
+    row.innerHTML = `
+      <span>⭐ ${escapeHtml(list.name)}</span>
+      <input type="checkbox" ${checked ? 'checked' : ''} />
+    `;
+    const checkbox = row.querySelector('input');
+    checkbox.addEventListener('change', async () => {
+      const add = checkbox.checked;
+      w.lists = add
+        ? [...new Set([...(w.lists || []), list.name])]
+        : (w.lists || []).filter((l) => l !== list.name);
+      renderCurrentWord();
+      renderPlaylistSelect();
+      await window.DbCache.saveVocabSnapshot(state.allWords, state.lists);
+      if (state.config.apiUrl && !String(w.id).startsWith('demo-')) {
+        apiPost('toggleWordList', { id: w.id, listName: list.name, add }).catch(() => {});
+      }
+    });
+    container.appendChild(row);
+  });
+
+  openModal('modal-assign-lists');
+});
+
+// Settings modal
+const setApiUrl = document.getElementById('set-api-url');
+const setApiToken = document.getElementById('set-api-token');
+const setRepeats = document.getElementById('set-repeats');
+const setPause = document.getElementById('set-pause');
+const setSpeakPrefix = document.getElementById('set-speak-prefix');
+const setSpeakExVi = document.getElementById('set-speak-ex-vi');
+const settingsMsg = document.getElementById('settings-msg');
+
+function syncSettingsUI() {
+  setApiUrl.value = state.config.apiUrl || '';
+  setApiToken.value = state.config.apiToken || '';
+  setRepeats.value = String(state.settings.wordRepeats || 2);
+  setPause.value = String(state.settings.pauseMs || 700);
+  setSpeakPrefix.checked = state.settings.speakMeaningPrefix !== false;
+  setSpeakExVi.checked = state.settings.speakExampleVi !== false;
+  chkAutoNext.checked = state.settings.autoNext !== false;
+  btnSpeed.textContent = `⚡ ${Number(state.settings.playbackRate || 1.0)}x`;
+}
+
+function openSettingsModal() {
+  syncSettingsUI();
+  settingsMsg.textContent = '';
+  openModal('modal-settings');
+}
+
+document.getElementById('btn-open-settings').addEventListener('click', openSettingsModal);
+document.getElementById('btn-banner-connect').addEventListener('click', openSettingsModal);
+
+document.getElementById('settings-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  state.config.apiUrl = setApiUrl.value.trim();
+  state.config.apiToken = setApiToken.value.trim();
+  state.settings.wordRepeats = Number(setRepeats.value || 2);
+  state.settings.pauseMs = Number(setPause.value || 700);
+  state.settings.speakMeaningPrefix = setSpeakPrefix.checked;
+  state.settings.speakExampleVi = setSpeakExVi.checked;
+
+  saveConfig();
+  saveSettings();
+  updateBannerVisibility();
+
+  if (state.config.apiUrl) {
+    settingsMsg.textContent = 'Đang kiểm tra kết nối và đồng bộ Google Sheets...';
+    const res = await syncFromServer(true);
+    settingsMsg.textContent = res.ok
+      ? `✅ Kết nối thành công! Đã tải ${res.count} từ từ Google Sheets.`
+      : `❌ Lỗi: ${res.error}`;
+  } else {
+    settingsMsg.textContent = '✅ Đã lưu cài đặt âm thanh!';
+  }
+});
+
+document.getElementById('btn-copy-phone-link').addEventListener('click', async () => {
+  const api = setApiUrl.value.trim() || state.config.apiUrl;
+  const token = setApiToken.value.trim() || state.config.apiToken;
+  const hash = new URLSearchParams();
+  if (api) hash.set('api', api);
+  if (token) hash.set('token', token);
+  const fullUrl = `${window.location.origin}${window.location.pathname}#${hash.toString()}`;
+  try {
+    await navigator.clipboard.writeText(fullUrl);
+    settingsMsg.textContent = '✅ Đã copy link! Hãy gửi qua Zalo/Messenger để mở trên điện thoại.';
+  } catch (_) {
+    prompt('Copy link này để mở trên điện thoại:', fullUrl);
+  }
+});
+
+init();

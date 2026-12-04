@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DailyDictation Vocab Saver</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <div class="container">
+    <header class="header">
+      <div>
+        <h1>🎧 DailyDictation Vocab</h1>
+        <p class="subtitle" id="status-text">Đang kiểm tra kết nối...</p>
+      </div>
+      <button id="btn-open-webapp" class="btn-icon" title="Mở Web Luyện Nghe">▶ Luyện</button>
+    </header>
+
+    <div class="tabs">
+      <button class="tab active" data-tab="add">Thêm từ</button>
+      <button class="tab" data-tab="recent">Gần đây</button>
+      <button class="tab" data-tab="settings">Cài đặt</button>
+    </div>
+
+    <section id="tab-add" class="tab-panel active">
+      <form id="quick-add-form">
+        <label class="field-label" for="input-word">Từ hoặc cụm từ tiếng Anh</label>
+        <input id="input-word" type="text" placeholder="Ví dụ: resilient, figure out..." required />
+
+        <label class="field-label" for="input-context">Câu ví dụ / ngữ cảnh (tùy chọn)</label>
+        <textarea id="input-context" rows="2" placeholder="Dán câu từ DailyDictation nếu có..."></textarea>
+
+        <label class="checkbox-row">
+          <input type="checkbox" id="input-priority" />
+          <span>Thêm vào danh sách <strong>Luyện nghe nhiều</strong></span>
+        </label>
+
+        <button type="submit" id="btn-save-word" class="btn-primary">Lưu & Tự động lấy nghĩa / ví dụ</button>
+      </form>
+      <div id="add-feedback" class="feedback"></div>
+    </section>
+
+    <section id="tab-recent" class="tab-panel">
+      <div class="recent-toolbar">
+        <button id="btn-sync" class="btn-secondary">↻ Đồng bộ từ Sheets</button>
+        <button id="btn-flush" class="btn-secondary" style="display:none;">⬆ Đẩy từ lưu tạm</button>
+      </div>
+      <ul id="recent-list" class="recent-list"></ul>
+    </section>
+
+    <section id="tab-settings" class="tab-panel">
+      <form id="settings-form">
+        <label class="field-label" for="cfg-api-url">Google Apps Script Web App URL</label>
+        <input id="cfg-api-url" type="url" placeholder="https://script.google.com/macros/s/.../exec" />
+
+        <label class="field-label" for="cfg-api-token">Mã Token bảo mật (nếu có đặt)</label>
+        <input id="cfg-api-token" type="password" placeholder="Để trống nếu không đặt API_SECRET" />
+
+        <label class="field-label" for="cfg-webapp-url">URL Trang Web Luyện Nghe</label>
+        <input id="cfg-webapp-url" type="url" placeholder="https://username.github.io/english-vocab/" />
+
+        <button type="submit" class="btn-primary">Lưu cài đặt</button>
+      </form>
+      <div id="settings-feedback" class="feedback"></div>
+    </section>
+  </div>
+  <script src="popup.js"></script>
+</body>
+</html>
