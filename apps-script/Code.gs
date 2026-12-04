@@ -28,6 +28,8 @@ const VOCAB_HEADERS = [
   'createdAt',
   'reviewCount',
   'lastReviewedAt',
+  'collocationsJson',
+  'wordFamilyJson',
 ];
 
 const LIST_HEADERS = ['id', 'name', 'description', 'createdAt'];
@@ -163,6 +165,8 @@ function ensureSheets_() {
   } else if (vocabSheet.getLastRow() === 0) {
     vocabSheet.appendRow(VOCAB_HEADERS);
     vocabSheet.setFrozenRows(1);
+  } else if (vocabSheet.getLastColumn() < VOCAB_HEADERS.length) {
+    vocabSheet.getRange(1, 1, 1, VOCAB_HEADERS.length).setValues([VOCAB_HEADERS]);
   }
 
   let listsSheet = ss.getSheetByName(SHEET_LISTS);
@@ -236,6 +240,22 @@ function normalizeWordRow_(r) {
     examples = [];
   }
 
+  var collocations = [];
+  try {
+    collocations = r.collocationsJson ? JSON.parse(r.collocationsJson) : [];
+    if (!Array.isArray(collocations)) collocations = [];
+  } catch (e) {
+    collocations = [];
+  }
+
+  var wordFamily = [];
+  try {
+    wordFamily = r.wordFamilyJson ? JSON.parse(r.wordFamilyJson) : [];
+    if (!Array.isArray(wordFamily)) wordFamily = [];
+  } catch (e) {
+    wordFamily = [];
+  }
+
   var lists = [];
   try {
     lists = r.lists ? JSON.parse(r.lists) : [];
@@ -256,6 +276,8 @@ function normalizeWordRow_(r) {
     partOfSpeech: String(r.partOfSpeech || '').trim(),
     meaningVi: String(r.meaningVi || '').trim(),
     examples: examples,
+    collocations: collocations,
+    wordFamily: wordFamily,
     audioUrl: String(r.audioUrl || '').trim(),
     lists: lists,
     sourceUrl: String(r.sourceUrl || '').trim(),
@@ -295,7 +317,7 @@ function addOrUpdateWord_(payload) {
     }
   }
 
-  // Enrich automatically if phonetic, meaningVi, or examples weren't supplied
+  // Enrich automatically if phonetic, meaningVi, examples, collocations, or wordFamily weren't supplied
   var enriched = null;
   const needsEnrich =
     !payload.meaningVi ||
@@ -339,6 +361,22 @@ function addOrUpdateWord_(payload) {
           : foundRow.meaningVi) ||
         (enriched ? enriched.meaningVi : ''),
       examples: updatedExamples,
+      collocations:
+        Array.isArray(payload.collocations) && payload.collocations.length > 0
+          ? payload.collocations
+          : foundRow.collocations && foundRow.collocations.length > 0
+          ? foundRow.collocations
+          : enriched
+          ? enriched.collocations
+          : [],
+      wordFamily:
+        Array.isArray(payload.wordFamily) && payload.wordFamily.length > 0
+          ? payload.wordFamily
+          : foundRow.wordFamily && foundRow.wordFamily.length > 0
+          ? foundRow.wordFamily
+          : enriched
+          ? enriched.wordFamily
+          : [],
       audioUrl: payload.audioUrl || foundRow.audioUrl || (enriched ? enriched.audioUrl : ''),
       lists: mergedLists,
       sourceUrl: payload.sourceUrl || foundRow.sourceUrl || '',
@@ -369,6 +407,18 @@ function addOrUpdateWord_(payload) {
         ? payload.examples
         : enriched
         ? enriched.examples
+        : [],
+    collocations:
+      Array.isArray(payload.collocations) && payload.collocations.length > 0
+        ? payload.collocations
+        : enriched
+        ? enriched.collocations
+        : [],
+    wordFamily:
+      Array.isArray(payload.wordFamily) && payload.wordFamily.length > 0
+        ? payload.wordFamily
+        : enriched
+        ? enriched.wordFamily
         : [],
     audioUrl: payload.audioUrl || (enriched ? enriched.audioUrl : ''),
     lists: incomingLists,
@@ -413,6 +463,12 @@ function updateWordFields_(payload) {
         meaningVi:
           payload.meaningVi !== undefined ? String(payload.meaningVi).trim() : current.meaningVi,
         examples: nextExamples,
+        collocations: Array.isArray(payload.collocations)
+          ? payload.collocations
+          : current.collocations || [],
+        wordFamily: Array.isArray(payload.wordFamily)
+          ? payload.wordFamily
+          : current.wordFamily || [],
         audioUrl: payload.audioUrl !== undefined ? String(payload.audioUrl).trim() : current.audioUrl,
         lists: Array.isArray(payload.lists) ? payload.lists : current.lists,
         sourceUrl:
@@ -456,6 +512,12 @@ function reEnrichWord_(id, extraContext) {
       current.audioUrl = enriched.audioUrl || current.audioUrl;
       if (enriched.examples && enriched.examples.length > 0) {
         current.examples = enriched.examples;
+      }
+      if (enriched.collocations && enriched.collocations.length > 0) {
+        current.collocations = enriched.collocations;
+      }
+      if (enriched.wordFamily && enriched.wordFamily.length > 0) {
+        current.wordFamily = enriched.wordFamily;
       }
       writeRowAt_(sheet, i + 2, current);
       return { ok: true, word: current };
@@ -587,6 +649,8 @@ function wordObjToRow_(w) {
     w.createdAt || new Date().toISOString(),
     w.reviewCount || 0,
     w.lastReviewedAt || '',
+    JSON.stringify(w.collocations || []),
+    JSON.stringify(w.wordFamily || []),
   ];
 }
 
@@ -807,6 +871,18 @@ function enrichWord_(word, sourceContext, prefetchedDictJson) {
     'https://tatoeba.org/en/api_v0/search?from=eng&word_count_min=5&word_count_max=18&query=' +
     encodeURIComponent(cleanWord);
 
+  const dmBeforeUrl =
+    'https://api.datamuse.com/words?rc=' + encodeURIComponent(lowerWord) + '&md=p&max=14';
+  const dmAfterUrl =
+    'https://api.datamuse.com/words?lc=' + encodeURIComponent(lowerWord) + '&md=p&max=14';
+  const dmAdjNounUrl =
+    'https://api.datamuse.com/words?rel_jja=' + encodeURIComponent(lowerWord) + '&md=p&max=8';
+  const familyStem = extractDerivationalStem_(lowerWord);
+  const dmFamilyUrl =
+    familyStem.length >= 5 && /^[a-z]+$/.test(lowerWord)
+      ? 'https://api.datamuse.com/words?sp=' + encodeURIComponent(familyStem + '*') + '&md=pf&max=20'
+      : '';
+
   const fetchList = [];
   const dictIndex = prefetchedDictJson ? -1 : 0;
   if (!prefetchedDictJson) fetchList.push({ url: dictUrl, muteHttpExceptions: true });
@@ -816,6 +892,14 @@ function enrichWord_(word, sourceContext, prefetchedDictJson) {
   fetchList.push({ url: tatoebaAudioUrl, muteHttpExceptions: true });
   const tatIndex = fetchList.length;
   fetchList.push({ url: tatoebaUrl, muteHttpExceptions: true });
+  const dmBeforeIndex = fetchList.length;
+  fetchList.push({ url: dmBeforeUrl, muteHttpExceptions: true });
+  const dmAfterIndex = fetchList.length;
+  fetchList.push({ url: dmAfterUrl, muteHttpExceptions: true });
+  const dmAdjNounIndex = fetchList.length;
+  fetchList.push({ url: dmAdjNounUrl, muteHttpExceptions: true });
+  const dmFamilyIndex = dmFamilyUrl ? fetchList.length : -1;
+  if (dmFamilyUrl) fetchList.push({ url: dmFamilyUrl, muteHttpExceptions: true });
 
   const responses = UrlFetchApp.fetchAll(fetchList);
 
@@ -965,6 +1049,22 @@ function enrichWord_(word, sourceContext, prefetchedDictJson) {
 
   fillMissingExampleTranslations_(picked);
 
+  // 4. Build Collocations (Cụm từ hay dùng đi kèm) & Word Family (Gia đình từ)
+  const collocations = buildCollocationsFromDatamuse_(
+    lowerWord,
+    partOfSpeech,
+    responses[dmBeforeIndex],
+    responses[dmAfterIndex],
+    responses[dmAdjNounIndex]
+  );
+  const wordFamily =
+    dmFamilyIndex >= 0
+      ? buildWordFamilyFromDatamuse_(lowerWord, familyStem, responses[dmFamilyIndex])
+      : [];
+
+  translatePhrasesBatch_(collocations, 'en', 'vi');
+  translatePhrasesBatch_(wordFamily, 'word', 'vi');
+
   return {
     word: cleanWord,
     phonetic: phonetic,
@@ -972,7 +1072,201 @@ function enrichWord_(word, sourceContext, prefetchedDictJson) {
     meaningVi: meaningVi,
     audioUrl: audioUrl,
     examples: picked,
+    collocations: collocations,
+    wordFamily: wordFamily,
   };
+}
+
+function extractDerivationalStem_(lower) {
+  if (!/^[a-z]+$/.test(lower) || lower.length < 5) return lower;
+  const suffixes = [
+    'ations', 'ation', 'ition', 'ments', 'ment', 'ness', 'ities', 'ity',
+    'ances', 'ance', 'ences', 'ence', 'ables', 'able', 'ibles', 'ible',
+    'izing', 'izes', 'ized', 'ize', 'ising', 'ises', 'ised', 'ise',
+    'fully', 'less', 'ously', 'ious', 'eous', 'ative', 'itive',
+    'ers', 'er', 'ors', 'or', 'ist', 'ism', 'ally', 'ly', 'al', 'ic', 'ous', 'ive', 'ful',
+  ];
+  for (var i = 0; i < suffixes.length; i++) {
+    const suf = suffixes[i];
+    if (lower.length - suf.length >= 4 && lower.slice(-suf.length) === suf) {
+      return lower.slice(0, -suf.length);
+    }
+  }
+  return lower.length >= 6 ? lower.slice(0, -1) : lower;
+}
+
+function buildCollocationsFromDatamuse_(lowerWord, partOfSpeech, beforeRes, afterRes, adjNounRes) {
+  const stopWords = {
+    the: 1, a: 1, an: 1, of: 1, in: 1, on: 1, at: 1, to: 1, for: 1, with: 1, by: 1,
+    from: 1, as: 1, and: 1, or: 1, but: 1, is: 1, are: 1, was: 1, were: 1, be: 1,
+    been: 1, have: 1, has: 1, had: 1, do: 1, does: 1, did: 1, it: 1, its: 1, that: 1,
+    this: 1, these: 1, those: 1, my: 1, your: 1, his: 1, her: 1, our: 1, their: 1,
+    no: 1, not: 1, any: 1, some: 1, such: 1, more: 1, most: 1, very: 1, than: 1,
+    who: 1, which: 1, what: 1, when: 1, where: 1, there: 1, also: 1, other: 1,
+  };
+
+  function parseDm(res) {
+    if (!res || res.getResponseCode() !== 200) return [];
+    try {
+      const json = JSON.parse(res.getContentText());
+      return Array.isArray(json) ? json : [];
+    } catch (e) {
+      return [];
+    }
+  }
+
+  const beforeItems = parseDm(beforeRes);
+  const afterItems = parseDm(afterRes);
+  const adjNounItems = parseDm(adjNounRes);
+
+  const candidates = [];
+  const seen = {};
+  function addCandidate(phrase) {
+    const clean = String(phrase || '').replace(/\s+/g, ' ').trim();
+    const key = clean.toLowerCase();
+    if (clean && !seen[key] && key !== lowerWord) {
+      seen[key] = true;
+      candidates.push({ en: clean, vi: '' });
+    }
+  }
+
+  const isAdj = /adjective/i.test(partOfSpeech || '');
+  const isVerb = /verb/i.test(partOfSpeech || '');
+
+  // If adjective: prioritize "word + modified noun" (e.g. resilient economy)
+  if (isAdj) {
+    for (var a = 0; a < adjNounItems.length && candidates.length < 2; a++) {
+      const w = String(adjNounItems[a].word || '').toLowerCase();
+      if (/^[a-z]{3,}$/.test(w) && !stopWords[w]) {
+        addCandidate(lowerWord + ' ' + w);
+      }
+    }
+  }
+
+  // Words immediately BEFORE target word (verbs / adjectives, e.g. medical examination, pass examination)
+  for (var b = 0; b < beforeItems.length && candidates.length < 3; b++) {
+    const item = beforeItems[b];
+    const w = String(item.word || '').toLowerCase();
+    const tags = Array.isArray(item.tags) ? item.tags : [];
+    if (!/^[a-z-]{3,}$/.test(w) || stopWords[w]) continue;
+    if (tags.indexOf('v') !== -1 || tags.indexOf('adj') !== -1 || tags.indexOf('n') !== -1) {
+      addCandidate(w + ' ' + lowerWord);
+    }
+  }
+
+  // Words immediately AFTER target word (nouns / prepositions for verbs/nouns)
+  for (var f = 0; f < afterItems.length && candidates.length < 3; f++) {
+    const item = afterItems[f];
+    const w = String(item.word || '').toLowerCase();
+    const tags = Array.isArray(item.tags) ? item.tags : [];
+    if (!/^[a-z-]{2,}$/.test(w)) continue;
+    if (isVerb && tags.indexOf('n') !== -1 && !stopWords[w]) {
+      addCandidate(lowerWord + ' ' + w);
+    } else if (!stopWords[w] && w.length >= 3 && (tags.indexOf('n') !== -1 || tags.indexOf('adv') !== -1)) {
+      addCandidate(lowerWord + ' ' + w);
+    }
+  }
+
+  return candidates.slice(0, 3);
+}
+
+function buildWordFamilyFromDatamuse_(lowerWord, stem, familyRes) {
+  if (!familyRes || familyRes.getResponseCode() !== 200) return [];
+  var items = [];
+  try {
+    items = JSON.parse(familyRes.getContentText());
+    if (!Array.isArray(items)) return [];
+  } catch (e) {
+    return [];
+  }
+
+  const posRank = { v: 1, n: 2, adj: 3, adv: 4 };
+  const picked = [];
+  const seenWords = {};
+  seenWords[lowerWord] = true;
+  seenWords[lowerWord + 's'] = true;
+  seenWords[lowerWord + 'es'] = true;
+
+  const scored = items
+    .map(function (it) {
+      const w = String(it.word || '').toLowerCase();
+      const tags = Array.isArray(it.tags) ? it.tags : [];
+      var freq = 0;
+      var pos = '';
+      for (var t = 0; t < tags.length; t++) {
+        if (tags[t].indexOf('f:') === 0) {
+          freq = parseFloat(tags[t].slice(2)) || 0;
+        } else if (!pos && posRank[tags[t]]) {
+          pos = tags[t];
+        }
+      }
+      return { word: w, pos: pos, freq: freq };
+    })
+    .filter(function (x) {
+      if (!/^[a-z]{4,}$/.test(x.word) || seenWords[x.word]) return false;
+      if (x.word.indexOf(stem) !== 0) return false;
+      if (x.freq < 0.3) return false;
+      return Boolean(x.pos);
+    });
+
+  scored.sort(function (a, b) {
+    return b.freq - a.freq;
+  });
+
+  const usedPos = {};
+  for (var i = 0; i < scored.length && picked.length < 4; i++) {
+    const item = scored[i];
+    if (seenWords[item.word]) continue;
+    // Prefer diverse parts of speech first
+    if (!usedPos[item.pos] || picked.length < 2) {
+      seenWords[item.word] = true;
+      usedPos[item.pos] = true;
+      picked.push({ word: item.word, pos: item.pos, vi: '' });
+    }
+  }
+
+  return picked;
+}
+
+function translatePhrasesBatch_(list, sourceField, targetField) {
+  if (!Array.isArray(list) || list.length === 0) return list;
+  const needIdx = [];
+  const reqs = [];
+  for (var i = 0; i < list.length; i++) {
+    if (list[i] && list[i][sourceField] && !list[i][targetField]) {
+      needIdx.push(i);
+      reqs.push({
+        url:
+          'https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=vi&dt=t&q=' +
+          encodeURIComponent(list[i][sourceField]),
+        muteHttpExceptions: true,
+      });
+    }
+  }
+  if (reqs.length > 0) {
+    const resList = UrlFetchApp.fetchAll(reqs);
+    for (var k = 0; k < needIdx.length; k++) {
+      var vi = '';
+      if (resList[k].getResponseCode() === 200) {
+        try {
+          const parsed = JSON.parse(resList[k].getContentText());
+          if (Array.isArray(parsed) && Array.isArray(parsed[0])) {
+            vi = parsed[0]
+              .map(function (seg) {
+                return seg[0] || '';
+              })
+              .join('')
+              .trim();
+          }
+        } catch (e) {}
+      }
+      if (!vi) {
+        vi = translateSentenceRobust_(list[needIdx[k]][sourceField]);
+      }
+      list[needIdx[k]][targetField] = vi;
+    }
+  }
+  return list;
 }
 
 function buildMultiMeaningSummary_(transJson) {
@@ -1216,12 +1510,14 @@ function repairMissingWords_(limit) {
     if (!w.word) continue;
     const missingMeaning = !w.meaningVi;
     const missingExamples = !Array.isArray(w.examples) || w.examples.length === 0;
+    const missingCollocations = !Array.isArray(w.collocations) || w.collocations.length === 0;
+    const missingFamily = !Array.isArray(w.wordFamily) || w.wordFamily.length === 0;
     const missingExVi =
       Array.isArray(w.examples) &&
       w.examples.some(function (ex) {
         return ex && ex.en && !ex.vi;
       });
-    if (missingMeaning || missingExamples || missingExVi) {
+    if (missingMeaning || missingExamples || missingExVi || missingCollocations || missingFamily) {
       missingIndices.push(i);
     }
   }
@@ -1234,7 +1530,15 @@ function repairMissingWords_(limit) {
     const resolved = resolveBaseWord_(current.word);
     const baseWord = resolved.baseWord || current.word;
 
-    if (!current.meaningVi || !current.examples || current.examples.length === 0) {
+    if (
+      !current.meaningVi ||
+      !current.examples ||
+      current.examples.length === 0 ||
+      !current.collocations ||
+      current.collocations.length === 0 ||
+      !current.wordFamily ||
+      current.wordFamily.length === 0
+    ) {
       const enriched = enrichWord_(
         baseWord,
         current.sourceContext || '',
@@ -1249,6 +1553,12 @@ function repairMissingWords_(limit) {
         current.examples = enriched.examples;
       } else {
         fillMissingExampleTranslations_(current.examples);
+      }
+      if (!current.collocations || current.collocations.length === 0) {
+        current.collocations = enriched.collocations || [];
+      }
+      if (!current.wordFamily || current.wordFamily.length === 0) {
+        current.wordFamily = enriched.wordFamily || [];
       }
     } else {
       fillMissingExampleTranslations_(current.examples);
@@ -1275,7 +1585,7 @@ function fetchTtsBatch_(items) {
     return { ok: true, clips: [] };
   }
 
-  const maxItems = Math.min(items.length, 20);
+  const maxItems = Math.min(items.length, 28);
   const reqs = [];
 
   for (var i = 0; i < maxItems; i++) {

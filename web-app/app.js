@@ -13,6 +13,15 @@ const DEMO_WORDS = [
     meaningVi: 'kiên cường, mau hồi phục, bền bỉ',
     audioUrl: 'https://api.dictionaryapi.dev/media/pronunciations/en/resilient-us.mp3',
     lists: [DEFAULT_LIST_NAME],
+    collocations: [
+      { en: 'resilient economy', vi: 'nền kinh tế bền vững' },
+      { en: 'highly resilient', vi: 'rất kiên cường' },
+      { en: 'remain resilient', vi: 'giữ vững sự bền bỉ' },
+    ],
+    wordFamily: [
+      { word: 'resilience', pos: 'n', vi: 'sự kiên cường, khả năng phục hồi' },
+      { word: 'resiliently', pos: 'adv', vi: 'một cách kiên cường' },
+    ],
     examples: [
       {
         en: 'You are much more resilient than you think.',
@@ -62,6 +71,15 @@ const DEMO_WORDS = [
     meaningVi: '(n) sự thỏa hiệp, sự dàn xếp • (v) thỏa hiệp, làm tổn hại',
     audioUrl: 'https://api.dictionaryapi.dev/media/pronunciations/en/compromise-us.mp3',
     lists: [],
+    collocations: [
+      { en: 'reach a compromise', vi: 'đạt được thỏa hiệp' },
+      { en: 'fair compromise', vi: 'thỏa hiệp công bằng' },
+      { en: 'compromise with', vi: 'thỏa hiệp với' },
+    ],
+    wordFamily: [
+      { word: 'compromising', pos: 'adj', vi: 'dễ thỏa hiệp, gây tổn hại' },
+      { word: 'uncompromising', pos: 'adj', vi: 'kiên quyết, không nhượng bộ' },
+    ],
     examples: [
       {
         en: 'Why don’t we reach a fair compromise?',
@@ -97,6 +115,8 @@ const state = {
     speakExampleVi: true,
     recallMode: false,
     repeatWordAtEnd: true,
+    speakCollocations: true,
+    speakWordFamily: true,
     hideMeaning: false,
   }),
 };
@@ -116,6 +136,10 @@ const wordTextEl = document.getElementById('word-text');
 const wordPosEl = document.getElementById('word-pos');
 const wordPhoneticEl = document.getElementById('word-phonetic');
 const wordMeaningEl = document.getElementById('word-meaning');
+const collocationsSection = document.getElementById('collocations-section');
+const collocationsListEl = document.getElementById('collocations-list');
+const stepFamily = document.getElementById('step-family');
+const familyListEl = document.getElementById('family-list');
 const examplesListEl = document.getElementById('examples-list');
 
 const btnTogglePriority = document.getElementById('btn-toggle-priority');
@@ -196,6 +220,10 @@ function setupAudioEngineCallbacks() {
   engine.onStepChange = (stepId) => {
     stepWord.classList.toggle('speaking', stepId === 'word');
     stepMeaning.classList.toggle('speaking', stepId === 'meaning');
+    stepFamily.classList.toggle('speaking', stepId === 'family');
+    document.querySelectorAll('.collocation-pill').forEach((el) => {
+      el.classList.toggle('speaking', el.dataset.stepId === stepId);
+    });
     document.querySelectorAll('.example-item').forEach((el) => {
       el.classList.toggle('speaking', el.dataset.stepId === stepId);
     });
@@ -509,6 +537,38 @@ function renderCurrentWord() {
 
   applyMeaningMaskState();
 
+  // Render Collocations (Mục 1)
+  const collocations = Array.isArray(word.collocations) ? word.collocations : [];
+  collocationsListEl.innerHTML = '';
+  if (collocations.length > 0) {
+    collocationsSection.style.display = 'block';
+    collocations.forEach((col, idx) => {
+      const pill = document.createElement('button');
+      pill.type = 'button';
+      pill.className = 'collocation-pill';
+      pill.dataset.stepId = `colloc-${idx}`;
+
+      const enSpan = document.createElement('span');
+      enSpan.className = 'colloc-en';
+      enSpan.textContent = col.en || '';
+      pill.appendChild(enSpan);
+
+      if (col.vi) {
+        const viSpan = document.createElement('span');
+        viSpan.className = 'colloc-vi';
+        viSpan.textContent = col.vi;
+        pill.appendChild(viSpan);
+      }
+
+      pill.addEventListener('click', () => {
+        engine.playPairList(`colloc-${idx}`, [{ en: col.en, vi: col.vi }], state.settings);
+      });
+      collocationsListEl.appendChild(pill);
+    });
+  } else {
+    collocationsSection.style.display = 'none';
+  }
+
   // Render examples
   examplesListEl.innerHTML = '';
   const examples = Array.isArray(word.examples) ? word.examples : [];
@@ -552,6 +612,23 @@ function renderCurrentWord() {
 
       examplesListEl.appendChild(div);
     });
+  }
+
+  // Render Word Family (Mục 6)
+  const family = Array.isArray(word.wordFamily) ? word.wordFamily : [];
+  familyListEl.innerHTML = '';
+  if (family.length > 0) {
+    stepFamily.style.display = 'block';
+    family.forEach((f) => {
+      const chip = document.createElement('span');
+      chip.className = 'family-chip';
+      chip.innerHTML = `<strong>${escapeHtml(f.word || '')}</strong>${
+        f.pos ? `<span class="family-pos">(${escapeHtml(f.pos)})</span>` : ''
+      }${f.vi ? ` <span class="family-vi">— ${escapeHtml(f.vi)}</span>` : ''}`;
+      familyListEl.appendChild(chip);
+    });
+  } else {
+    stepFamily.style.display = 'none';
   }
 
   engine.updateMediaSessionMetadata(word);
@@ -644,6 +721,13 @@ stepMeaning.addEventListener('click', (e) => {
     state.settings.speakMeaningPrefix === true
   );
   engine.playSingleStep(w, 'meaning', chunks.join('; '), 'vi', '', state.settings);
+});
+
+stepFamily.addEventListener('click', () => {
+  const w = getCurrentWord();
+  if (!w || !Array.isArray(w.wordFamily) || w.wordFamily.length === 0) return;
+  const pairs = w.wordFamily.slice(0, 4).map((f) => ({ en: f.word, vi: f.vi || '' }));
+  engine.playPairList('family', pairs, state.settings);
 });
 
 btnHideMeaning.addEventListener('click', (e) => {
@@ -1023,16 +1107,16 @@ document.getElementById('btn-sync-now').addEventListener('click', async () => {
 
 const btnRepairMissing = document.getElementById('btn-repair-missing');
 btnRepairMissing.addEventListener('click', async () => {
-  const targets = state.allWords.filter(needsTranslationRepair);
+  const targets = state.allWords.filter((w) => needsTranslationRepair(w, true));
   if (targets.length === 0) {
-    alert('Tất cả từ đều đã có đầy đủ nghĩa tiếng Việt và bản dịch ví dụ!');
+    alert('Tất cả từ đều đã có đầy đủ nghĩa, cụm từ, gia đình từ và ví dụ!');
     return;
   }
   btnRepairMissing.disabled = true;
   let fixed = 0;
   for (let i = 0; i < targets.length; i++) {
     btnRepairMissing.textContent = `⏳ ${i + 1}/${targets.length}`;
-    const ok = await autoHealWordIfNeeded(targets[i]);
+    const ok = await autoHealWordIfNeeded(targets[i], true);
     if (ok) fixed++;
   }
   btnRepairMissing.disabled = false;
@@ -1043,14 +1127,18 @@ btnRepairMissing.addEventListener('click', async () => {
 });
 
 const healingWordIds = new Set();
+const attemptedHealIds = new Set();
 
-function needsTranslationRepair(w) {
+function needsTranslationRepair(w, forceCheckAll) {
   if (!w || !w.word) return false;
+  if (!forceCheckAll && attemptedHealIds.has(w.id)) return false;
   const noMeaning = !w.meaningVi || w.meaningVi === '(chưa có nghĩa tiếng Việt)';
   const noExamples = !Array.isArray(w.examples) || w.examples.length === 0;
+  const noColloc = !Array.isArray(w.collocations) || w.collocations.length === 0;
+  const noFamily = !Array.isArray(w.wordFamily) || w.wordFamily.length === 0;
   const missingExVi =
     Array.isArray(w.examples) && w.examples.some((ex) => ex && ex.en && !String(ex.vi || '').trim());
-  return noMeaning || noExamples || missingExVi;
+  return noMeaning || noExamples || missingExVi || noColloc || noFamily;
 }
 
 async function clientTranslateWordVi(word) {
@@ -1157,11 +1245,12 @@ async function clientTranslateSentenceVi(sentence) {
   return '';
 }
 
-async function autoHealWordIfNeeded(wordObj) {
+async function autoHealWordIfNeeded(wordObj, forceRetry) {
   if (!wordObj || !wordObj.id || healingWordIds.has(wordObj.id)) return false;
-  if (!needsTranslationRepair(wordObj)) return false;
+  if (!needsTranslationRepair(wordObj, forceRetry)) return false;
 
   healingWordIds.add(wordObj.id);
+  attemptedHealIds.add(wordObj.id);
   let changed = false;
 
   try {
@@ -1331,6 +1420,8 @@ const setPause = document.getElementById('set-pause');
 const setSpeakPrefix = document.getElementById('set-speak-prefix');
 const setSpeakExVi = document.getElementById('set-speak-ex-vi');
 const setRepeatEnd = document.getElementById('set-repeat-end');
+const setSpeakCollocations = document.getElementById('set-speak-collocations');
+const setSpeakFamily = document.getElementById('set-speak-family');
 const btnPrecacheOffline = document.getElementById('btn-precache-offline');
 const settingsMsg = document.getElementById('settings-msg');
 
@@ -1342,6 +1433,8 @@ function syncSettingsUI() {
   setSpeakPrefix.checked = state.settings.speakMeaningPrefix === true;
   setSpeakExVi.checked = state.settings.speakExampleVi !== false;
   setRepeatEnd.checked = state.settings.repeatWordAtEnd !== false;
+  setSpeakCollocations.checked = state.settings.speakCollocations !== false;
+  setSpeakFamily.checked = state.settings.speakWordFamily !== false;
   chkAutoNext.checked = state.settings.autoNext !== false;
   btnSpeed.textContent = `⚡ ${Number(state.settings.playbackRate || 1.0)}x`;
   btnRecall.classList.toggle('active', Boolean(state.settings.recallMode));
@@ -1366,6 +1459,8 @@ document.getElementById('settings-form').addEventListener('submit', async (e) =>
   state.settings.speakMeaningPrefix = setSpeakPrefix.checked;
   state.settings.speakExampleVi = setSpeakExVi.checked;
   state.settings.repeatWordAtEnd = setRepeatEnd.checked;
+  state.settings.speakCollocations = setSpeakCollocations.checked;
+  state.settings.speakWordFamily = setSpeakFamily.checked;
 
   saveConfig();
   saveSettings();

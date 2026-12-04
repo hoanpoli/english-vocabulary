@@ -64,14 +64,20 @@ class AudioEngine {
       settings.speakMeaningPrefix === true ? 1 : 0,
       settings.recallMode ? 1 : 0,
       settings.repeatWordAtEnd !== false ? 1 : 0,
+      settings.speakCollocations !== false ? 1 : 0,
+      settings.speakWordFamily !== false ? 1 : 0,
     ].join('-');
   }
 
   getCacheKey(wordObj, settings) {
     const sig = this.getSettingsSignature(settings);
-    const contentHash = `${wordObj.word}|${wordObj.meaningVi}|${(wordObj.examples || [])
-      .map((e) => `${e.en}~${e.vi}~${e.audioUrl || ''}`)
-      .join(';')}`;
+    const contentHash = [
+      wordObj.word,
+      wordObj.meaningVi,
+      (wordObj.collocations || []).map((c) => `${c.en}~${c.vi}`).join(';'),
+      (wordObj.wordFamily || []).map((f) => `${f.word}~${f.vi}`).join(';'),
+      (wordObj.examples || []).map((e) => `${e.en}~${e.vi}~${e.audioUrl || ''}`).join(';'),
+    ].join('|');
     return `${wordObj.id || wordObj.word}::${sig}::${simpleHash(contentHash)}`;
   }
 
@@ -109,6 +115,32 @@ class AudioEngine {
       });
     }
 
+    // 2.5 Collocations (cụm từ đi kèm tự nhiên)
+    const collocations =
+      settings.speakCollocations !== false && Array.isArray(wordObj.collocations)
+        ? wordObj.collocations.slice(0, 3)
+        : [];
+    collocations.forEach((col, idx) => {
+      if (col && col.en) {
+        items.push({
+          stepId: `colloc-${idx}`,
+          text: col.en,
+          lang: 'en',
+          audioUrl: '',
+          pauseAfterMs: col.vi ? 450 : basePause,
+        });
+      }
+      if (col && col.vi) {
+        items.push({
+          stepId: `colloc-${idx}`,
+          text: col.vi,
+          lang: 'vi',
+          audioUrl: '',
+          pauseAfterMs: basePause,
+        });
+      }
+    });
+
     // 3. Example sentences (EN + VI) — ưu tiên giọng đọc người thật nếu có ex.audioUrl
     const examples = Array.isArray(wordObj.examples) ? wordObj.examples.slice(0, 4) : [];
     examples.forEach((ex, idx) => {
@@ -129,6 +161,32 @@ class AudioEngine {
           lang: 'vi',
           audioUrl: '',
           pauseAfterMs: basePause + 250,
+        });
+      }
+    });
+
+    // 3.5 Word Family (gia đình từ liên quan)
+    const family =
+      settings.speakWordFamily !== false && Array.isArray(wordObj.wordFamily)
+        ? wordObj.wordFamily.slice(0, 3)
+        : [];
+    family.forEach((fam) => {
+      if (fam && fam.word) {
+        items.push({
+          stepId: 'family',
+          text: fam.word,
+          lang: 'en',
+          audioUrl: '',
+          pauseAfterMs: fam.vi ? 350 : 500,
+        });
+      }
+      if (fam && fam.vi) {
+        items.push({
+          stepId: 'family',
+          text: fam.vi,
+          lang: 'vi',
+          audioUrl: '',
+          pauseAfterMs: 550,
         });
       }
     });
@@ -358,22 +416,31 @@ class AudioEngine {
   }
 
   async playExamplePair(wordObj, idx, ex, settings) {
+    return this.playPairList(`example-${idx}`, [{ en: ex.en, vi: settings.speakExampleVi !== false ? ex.vi : '', audioUrl: ex.audioUrl || '' }], settings);
+  }
+
+  async playPairList(stepId, pairs, settings) {
     this.stop();
     this.unlockAudio();
-    const stepId = `example-${idx}`;
     this.onStepChange(stepId);
 
     const token = { aborted: false };
     this.fallbackAbort = token;
     const rate = Number(settings.playbackRate || 1.0);
 
-    if (ex && ex.en) {
-      await this._playOneClipFallback(ex.en, 'en', ex.audioUrl || '', rate, token);
-    }
-    if (!token.aborted && settings.speakExampleVi !== false && ex && ex.vi) {
-      await sleepMs(450);
-      if (!token.aborted) {
-        await this._playOneClipFallback(ex.vi, 'vi', '', rate, token);
+    for (const pair of pairs) {
+      if (token.aborted) break;
+      if (pair && pair.en) {
+        await this._playOneClipFallback(pair.en, 'en', pair.audioUrl || '', rate, token);
+      }
+      if (!token.aborted && pair && pair.vi) {
+        await sleepMs(400);
+        if (!token.aborted) {
+          await this._playOneClipFallback(pair.vi, 'vi', '', rate, token);
+        }
+      }
+      if (!token.aborted && pairs.length > 1) {
+        await sleepMs(450);
       }
     }
     if (!token.aborted) {

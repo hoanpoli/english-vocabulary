@@ -88,10 +88,25 @@
           <button id="btn-edit-word" class="secondary-btn" title="Sửa từ">✏️</button>
         </div>
 
+        <!-- Collocations (Mục 1) -->
+        <section id="collocations-section" class="collocations-section" style="display:none;">
+          <div class="block-label">🔗 CỤM TỪ HAY DÙNG (COLLOCATIONS)</div>
+          <div id="collocations-list" class="collocations-list"></div>
+        </section>
+
         <!-- Step 3+: Examples -->
         <section class="examples-section">
           <div class="block-label">VÍ DỤ THỰC TẾ / HỘI THOẠI</div>
           <div id="examples-list" class="examples-list"></div>
+        </section>
+
+        <!-- Word Family (Mục 6) -->
+        <section id="step-family" class="speak-block family-block" role="button" tabindex="0" style="display:none;" title="Nhấn để nghe gia đình từ">
+          <div class="block-label">
+            <span>🌱 GIA ĐÌNH TỪ (WORD FAMILY)</span>
+            <span class="tap-hint">🔊 Nghe</span>
+          </div>
+          <div id="family-list" class="family-list"></div>
         </section>
       </article>
     </main>
@@ -232,6 +247,16 @@
         <label class="toggle-chip" style="margin-top: 8px;">
           <input type="checkbox" id="set-repeat-end" checked />
           <span>Nhắc lại từ tiếng Anh cuối mỗi từ (chốt trí nhớ)</span>
+        </label>
+
+        <label class="toggle-chip" style="margin-top: 8px;">
+          <input type="checkbox" id="set-speak-collocations" checked />
+          <span>Đọc cụm từ hay dùng đi kèm (Collocations)</span>
+        </label>
+
+        <label class="toggle-chip" style="margin-top: 8px;">
+          <input type="checkbox" id="set-speak-family" checked />
+          <span>Đọc gia đình từ liên quan (Word Family)</span>
         </label>
 
         <div class="modal-actions">
