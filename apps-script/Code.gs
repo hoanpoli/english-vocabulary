@@ -95,6 +95,10 @@ function doPost(e) {
       return jsonResponse_(reEnrichWord_(body.id, body.context || ''));
     }
 
+    if (action === 'repairMissingWords') {
+      return jsonResponse_(repairMissingWords_(body.limit || 8));
+    }
+
     if (action === 'deleteWord') {
       return jsonResponse_(deleteWord_(body.id));
     }
@@ -860,7 +864,7 @@ function enrichWord_(word, sourceContext, prefetchedDictJson) {
     }
   }
 
-  // 2. Parse Google Translate multi-meaning summary across all parts of speech
+  // 2. Parse Google Translate multi-meaning summary, with LanguageApp + MyMemory fallbacks
   var meaningVi = '';
   var transPosList = [];
   if (responses[transIndex].getResponseCode() === 200) {
@@ -870,6 +874,10 @@ function enrichWord_(word, sourceContext, prefetchedDictJson) {
       meaningVi = parsedMeaning.meaningVi;
       transPosList = parsedMeaning.posList;
     } catch (e) {}
+  }
+
+  if (!meaningVi) {
+    meaningVi = fetchFallbackWordMeaningVi_(cleanWord, dictJson);
   }
 
   if (!partOfSpeech && transPosList.length > 0) {
@@ -1085,10 +1093,177 @@ function fillMissingExampleTranslations_(examples) {
           }
         } catch (e) {}
       }
+      if (!viText) {
+        viText = translateSentenceRobust_(examples[needIdx[k]].en);
+      }
       examples[needIdx[k]].vi = viText;
     }
   }
   return examples;
+}
+
+/**
+ * Fallback đa nguồn cho nghĩa của từ khi translate.googleapis.com bị giới hạn IP (429/403):
+ * 1. Google Apps Script LanguageApp (dịch chính thức tích hợp sẵn)
+ * 2. MyMemory Translation API (lấy nhiều nghĩa phổ biến từ matches[])
+ * 3. Dịch trực tiếp định nghĩa tiếng Anh từ DictionaryAPI nếu cần
+ */
+function fetchFallbackWordMeaningVi_(word, dictJson) {
+  const terms = [];
+  const seen = {};
+
+  function pushTerm(t) {
+    const clean = String(t || '').trim();
+    const lower = clean.toLowerCase();
+    if (
+      clean &&
+      lower !== String(word || '').toLowerCase() &&
+      !seen[lower] &&
+      clean.length <= 80 &&
+      !/^\[.*\]$/.test(clean)
+    ) {
+      seen[lower] = true;
+      terms.push(clean);
+    }
+  }
+
+  // 1. Official built-in LanguageApp.translate
+  try {
+    const la = LanguageApp.translate(word, 'en', 'vi');
+    pushTerm(la);
+  } catch (e) {}
+
+  // 2. MyMemory API (often returns multiple distinct Vietnamese translations in matches[])
+  try {
+    const mmRes = UrlFetchApp.fetch(
+      'https://api.mymemory.translated.net/get?q=' +
+        encodeURIComponent(word) +
+        '&langpair=en|vi',
+      { muteHttpExceptions: true }
+    );
+    if (mmRes.getResponseCode() === 200) {
+      const mmJson = JSON.parse(mmRes.getContentText());
+      if (mmJson && mmJson.responseData && mmJson.responseData.translatedText) {
+        pushTerm(mmJson.responseData.translatedText);
+      }
+      const matches = (mmJson && mmJson.matches) || [];
+      for (var i = 0; i < matches.length && terms.length < 4; i++) {
+        const m = matches[i];
+        if (m && m.translation && String(m.segment || '').toLowerCase() === word.toLowerCase()) {
+          pushTerm(m.translation);
+        }
+      }
+    }
+  } catch (e) {}
+
+  // 3. If DictionaryAPI has meanings, translate top 1-2 short definitions to enrich context
+  if (terms.length <= 1 && Array.isArray(dictJson) && dictJson[0] && Array.isArray(dictJson[0].meanings)) {
+    const meanings = dictJson[0].meanings;
+    for (var m = 0; m < Math.min(2, meanings.length); m++) {
+      const defs = meanings[m].definitions || [];
+      if (defs[0] && defs[0].definition) {
+        const shortDef = String(defs[0].definition).split(';')[0].slice(0, 120);
+        const translatedDef = translateSentenceRobust_(shortDef);
+        if (translatedDef) pushTerm(translatedDef);
+      }
+    }
+  }
+
+  return terms.slice(0, 4).join(', ');
+}
+
+function translateSentenceRobust_(text) {
+  const clean = String(text || '').trim();
+  if (!clean) return '';
+
+  // 1. Official built-in Apps Script LanguageApp
+  try {
+    const la = String(LanguageApp.translate(clean, 'en', 'vi') || '').trim();
+    if (la && la.toLowerCase() !== clean.toLowerCase()) return la;
+  } catch (e) {}
+
+  // 2. MyMemory API fallback
+  try {
+    const mmRes = UrlFetchApp.fetch(
+      'https://api.mymemory.translated.net/get?q=' +
+        encodeURIComponent(clean.slice(0, 300)) +
+        '&langpair=en|vi',
+      { muteHttpExceptions: true }
+    );
+    if (mmRes.getResponseCode() === 200) {
+      const mmJson = JSON.parse(mmRes.getContentText());
+      const translated =
+        mmJson && mmJson.responseData && mmJson.responseData.translatedText
+          ? String(mmJson.responseData.translatedText).trim()
+          : '';
+      if (translated && translated.toLowerCase() !== clean.toLowerCase()) {
+        return translated;
+      }
+    }
+  } catch (e) {}
+
+  return '';
+}
+
+function repairMissingWords_(limit) {
+  const maxBatch = Math.max(1, Math.min(12, Number(limit || 8)));
+  const sheet = ensureSheets_().vocabSheet;
+  const rows = readObjects_(sheet, VOCAB_HEADERS);
+
+  const missingIndices = [];
+  for (var i = 0; i < rows.length; i++) {
+    const w = normalizeWordRow_(rows[i]);
+    if (!w.word) continue;
+    const missingMeaning = !w.meaningVi;
+    const missingExamples = !Array.isArray(w.examples) || w.examples.length === 0;
+    const missingExVi =
+      Array.isArray(w.examples) &&
+      w.examples.some(function (ex) {
+        return ex && ex.en && !ex.vi;
+      });
+    if (missingMeaning || missingExamples || missingExVi) {
+      missingIndices.push(i);
+    }
+  }
+
+  const updatedWords = [];
+  const count = Math.min(maxBatch, missingIndices.length);
+  for (var k = 0; k < count; k++) {
+    const idx = missingIndices[k];
+    const current = normalizeWordRow_(rows[idx]);
+    const resolved = resolveBaseWord_(current.word);
+    const baseWord = resolved.baseWord || current.word;
+
+    if (!current.meaningVi || !current.examples || current.examples.length === 0) {
+      const enriched = enrichWord_(
+        baseWord,
+        current.sourceContext || '',
+        resolved.dictPrefetch
+      );
+      current.word = baseWord;
+      current.phonetic = current.phonetic || enriched.phonetic;
+      current.partOfSpeech = current.partOfSpeech || enriched.partOfSpeech;
+      current.meaningVi = current.meaningVi || enriched.meaningVi;
+      current.audioUrl = current.audioUrl || enriched.audioUrl;
+      if (!current.examples || current.examples.length === 0) {
+        current.examples = enriched.examples;
+      } else {
+        fillMissingExampleTranslations_(current.examples);
+      }
+    } else {
+      fillMissingExampleTranslations_(current.examples);
+    }
+
+    writeRowAt_(sheet, idx + 2, current);
+    updatedWords.push(current);
+  }
+
+  return {
+    ok: true,
+    repairedCount: updatedWords.length,
+    remainingMissing: Math.max(0, missingIndices.length - count),
+    updatedWords: updatedWords,
+  };
 }
 
 /**

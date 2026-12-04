@@ -13,6 +13,7 @@
     "https://script.googleusercontent.com/*",
     "https://api.dictionaryapi.dev/*",
     "https://translate.googleapis.com/*",
+    "https://api.mymemory.translated.net/*",
     "https://tatoeba.org/*"
   ],
   "background": {

@@ -487,7 +487,11 @@ function renderCurrentWord() {
     wordPosEl.style.display = 'none';
   }
   wordPhoneticEl.textContent = word.phonetic || '(chưa có phiên âm)';
-  wordMeaningEl.textContent = word.meaningVi || '(chưa có nghĩa tiếng Việt)';
+  wordMeaningEl.textContent = word.meaningVi || '⏳ Đang tự động tìm nghĩa tiếng Việt...';
+
+  if (needsTranslationRepair(word)) {
+    autoHealWordIfNeeded(word);
+  }
 
   const inPriority = (word.lists || []).includes(DEFAULT_LIST_NAME);
   btnTogglePriority.classList.toggle('active', inPriority);
@@ -949,15 +953,21 @@ document.getElementById('word-form').addEventListener('submit', async (e) => {
       }
       await window.DbCache.saveVocabSnapshot(state.allWords, state.lists);
     } else {
-      // Local demo save
+      // Local demo save with automatic client-side translation if missing
+      const enteredMeaning = formMeaning.value.trim();
+      const enteredCtx = formContext.value.trim();
+      const autoMeaning = enteredMeaning || (await clientTranslateWordVi(word)) || '(chưa có nghĩa)';
+      let examples = [];
+      if (enteredCtx) {
+        const ctxVi = await clientTranslateSentenceVi(enteredCtx);
+        examples = [{ en: enteredCtx, vi: ctxVi, source: 'Tự thêm' }];
+      }
       const newObj = {
         id: id || `local-${Date.now()}`,
         word,
         phonetic: formPhonetic.value.trim(),
-        meaningVi: formMeaning.value.trim() || '(chưa nhập nghĩa)',
-        examples: formContext.value.trim()
-          ? [{ en: formContext.value.trim(), vi: '', source: 'Tự thêm' }]
-          : [],
+        meaningVi: autoMeaning,
+        examples,
         lists: formPriority.checked ? [DEFAULT_LIST_NAME] : [],
         createdAt: new Date().toISOString(),
       };
@@ -1010,6 +1020,216 @@ document.getElementById('btn-sync-now').addEventListener('click', async () => {
   await syncFromServer(false);
   renderQueueModal();
 });
+
+const btnRepairMissing = document.getElementById('btn-repair-missing');
+btnRepairMissing.addEventListener('click', async () => {
+  const targets = state.allWords.filter(needsTranslationRepair);
+  if (targets.length === 0) {
+    alert('Tất cả từ đều đã có đầy đủ nghĩa tiếng Việt và bản dịch ví dụ!');
+    return;
+  }
+  btnRepairMissing.disabled = true;
+  let fixed = 0;
+  for (let i = 0; i < targets.length; i++) {
+    btnRepairMissing.textContent = `⏳ ${i + 1}/${targets.length}`;
+    const ok = await autoHealWordIfNeeded(targets[i]);
+    if (ok) fixed++;
+  }
+  btnRepairMissing.disabled = false;
+  btnRepairMissing.textContent = '🩺 Bổ sung';
+  renderQueueModal();
+  renderCurrentWord();
+  alert(`Đã tự động bổ sung nghĩa & ví dụ cho ${fixed} từ!`);
+});
+
+const healingWordIds = new Set();
+
+function needsTranslationRepair(w) {
+  if (!w || !w.word) return false;
+  const noMeaning = !w.meaningVi || w.meaningVi === '(chưa có nghĩa tiếng Việt)';
+  const noExamples = !Array.isArray(w.examples) || w.examples.length === 0;
+  const missingExVi =
+    Array.isArray(w.examples) && w.examples.some((ex) => ex && ex.en && !String(ex.vi || '').trim());
+  return noMeaning || noExamples || missingExVi;
+}
+
+async function clientTranslateWordVi(word) {
+  const clean = String(word || '').trim();
+  if (!clean) return '';
+
+  // 1. Browser Google Translate (multi-meaning dt=bd)
+  try {
+    const res = await fetch(
+      `https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=vi&dt=t&dt=bd&q=${encodeURIComponent(
+        clean
+      )}`
+    );
+    if (res.ok) {
+      const json = await res.json();
+      const summary = formatBrowserMultiMeaning(json);
+      if (summary) return summary;
+    }
+  } catch (_) {}
+
+  // 2. MyMemory API fallback (returns matches[])
+  try {
+    const res = await fetch(
+      `https://api.mymemory.translated.net/get?q=${encodeURIComponent(clean)}&langpair=en|vi`
+    );
+    if (res.ok) {
+      const json = await res.json();
+      const terms = [];
+      const seen = new Set();
+      const addTerm = (t) => {
+        const s = String(t || '').trim();
+        if (s && s.toLowerCase() !== clean.toLowerCase() && !seen.has(s.toLowerCase()) && s.length <= 70) {
+          seen.add(s.toLowerCase());
+          terms.push(s);
+        }
+      };
+      addTerm(json && json.responseData && json.responseData.translatedText);
+      for (const m of (json && json.matches) || []) {
+        if (terms.length >= 4) break;
+        if (m && m.translation && String(m.segment || '').toLowerCase() === clean.toLowerCase()) {
+          addTerm(m.translation);
+        }
+      }
+      if (terms.length > 0) return terms.slice(0, 4).join(', ');
+    }
+  } catch (_) {}
+
+  return '';
+}
+
+function formatBrowserMultiMeaning(tJson) {
+  const tagMap = { noun: 'n', verb: 'v', adjective: 'adj', adverb: 'adv' };
+  const primary =
+    (tJson && Array.isArray(tJson[0]) && tJson[0].map((s) => (s && s[0]) || '').join('').trim()) ||
+    '';
+  if (!Array.isArray(tJson && tJson[1]) || tJson[1].length === 0) return primary;
+
+  const groups = [];
+  for (const entry of tJson[1].slice(0, 3)) {
+    const pos = String((entry && entry[0]) || '').toLowerCase();
+    const terms = Array.isArray(entry && entry[1]) ? entry[1].slice(0, 3) : [];
+    if (terms.length > 0) groups.push({ tag: tagMap[pos] || pos, terms });
+  }
+  if (groups.length === 1) {
+    const list = [...groups[0].terms];
+    if (primary && !list.some((t) => t.toLowerCase() === primary.toLowerCase())) list.unshift(primary);
+    return list.slice(0, 4).join(', ');
+  }
+  return groups.map((g) => `(${g.tag}) ${g.terms.join(', ')}`).join(' • ') || primary;
+}
+
+async function clientTranslateSentenceVi(sentence) {
+  const clean = String(sentence || '').trim();
+  if (!clean) return '';
+
+  try {
+    const res = await fetch(
+      `https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=vi&dt=t&q=${encodeURIComponent(
+        clean
+      )}`
+    );
+    if (res.ok) {
+      const json = await res.json();
+      if (Array.isArray(json && json[0])) {
+        const text = json[0].map((s) => (s && s[0]) || '').join('').trim();
+        if (text && text.toLowerCase() !== clean.toLowerCase()) return text;
+      }
+    }
+  } catch (_) {}
+
+  try {
+    const res = await fetch(
+      `https://api.mymemory.translated.net/get?q=${encodeURIComponent(
+        clean.slice(0, 300)
+      )}&langpair=en|vi`
+    );
+    if (res.ok) {
+      const json = await res.json();
+      const text = (json && json.responseData && json.responseData.translatedText) || '';
+      if (text && text.toLowerCase() !== clean.toLowerCase()) return text.trim();
+    }
+  } catch (_) {}
+
+  return '';
+}
+
+async function autoHealWordIfNeeded(wordObj) {
+  if (!wordObj || !wordObj.id || healingWordIds.has(wordObj.id)) return false;
+  if (!needsTranslationRepair(wordObj)) return false;
+
+  healingWordIds.add(wordObj.id);
+  let changed = false;
+
+  try {
+    // 1. Try Apps Script reEnrichWord first if connected
+    if (state.config.apiUrl && !String(wordObj.id).startsWith('demo-')) {
+      try {
+        const res = await apiPost('reEnrichWord', {
+          id: wordObj.id,
+          context: wordObj.sourceContext || '',
+        });
+        if (res && res.word) {
+          Object.assign(wordObj, res.word);
+          changed = true;
+        }
+      } catch (_) {}
+    }
+
+    // 2. Client-side fallback if meaningVi or any example.vi is STILL missing
+    let needSheetUpdate = false;
+    if (!wordObj.meaningVi || wordObj.meaningVi === '(chưa có nghĩa tiếng Việt)') {
+      const vi = await clientTranslateWordVi(wordObj.word);
+      if (vi) {
+        wordObj.meaningVi = vi;
+        changed = true;
+        needSheetUpdate = true;
+      }
+    }
+
+    if (Array.isArray(wordObj.examples)) {
+      for (const ex of wordObj.examples) {
+        if (ex && ex.en && !String(ex.vi || '').trim()) {
+          const exVi = await clientTranslateSentenceVi(ex.en);
+          if (exVi) {
+            ex.vi = exVi;
+            changed = true;
+            needSheetUpdate = true;
+          }
+        }
+      }
+    }
+
+    if (changed) {
+      await window.DbCache.saveVocabSnapshot(state.allWords, state.lists);
+      if (needSheetUpdate && state.config.apiUrl && !String(wordObj.id).startsWith('demo-')) {
+        apiPost('updateWord', {
+          id: wordObj.id,
+          word: wordObj.word,
+          phonetic: wordObj.phonetic || '',
+          meaningVi: wordObj.meaningVi || '',
+          examples: wordObj.examples || [],
+        }).catch(() => {});
+      }
+
+      const active = getCurrentWord();
+      if (active && active.id === wordObj.id) {
+        renderCurrentWord();
+      }
+    } else {
+      const active = getCurrentWord();
+      if (active && active.id === wordObj.id && !wordObj.meaningVi) {
+        wordMeaningEl.textContent = '(chưa có nghĩa tiếng Việt)';
+      }
+    }
+    return changed;
+  } finally {
+    healingWordIds.delete(wordObj.id);
+  }
+}
 
 document.getElementById('btn-create-list').addEventListener('click', async () => {
   const input = document.getElementById('new-list-name');

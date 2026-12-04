@@ -157,7 +157,40 @@ async function quickLookup(word) {
     }
   } catch (_) {}
 
+  if (!meaningVi) {
+    meaningVi = await fetchMyMemoryFallback(baseWord);
+  }
+
   return { word: clean, baseWord, phonetic, partOfSpeech, meaningVi, audioUrl };
+}
+
+async function fetchMyMemoryFallback(text) {
+  try {
+    const res = await fetch(
+      `https://api.mymemory.translated.net/get?q=${encodeURIComponent(text)}&langpair=en|vi`
+    );
+    if (!res.ok) return '';
+    const json = await res.json();
+    const terms = [];
+    const seen = new Set();
+    const add = (t) => {
+      const s = String(t || '').trim();
+      if (s && s.toLowerCase() !== text.toLowerCase() && !seen.has(s.toLowerCase()) && s.length <= 70) {
+        seen.add(s.toLowerCase());
+        terms.push(s);
+      }
+    };
+    add(json && json.responseData && json.responseData.translatedText);
+    for (const m of (json && json.matches) || []) {
+      if (terms.length >= 4) break;
+      if (m && m.translation && String(m.segment || '').toLowerCase() === text.toLowerCase()) {
+        add(m.translation);
+      }
+    }
+    return terms.slice(0, 4).join(', ');
+  } catch (_) {
+    return '';
+  }
 }
 
 function extractLemmaFromDict(entries, lower) {
@@ -281,6 +314,21 @@ async function saveWordToStore(payload) {
 
 async function buildLocalWordRecord(word, payload) {
   const quick = await quickLookup(word);
+  let ctxVi = '';
+  if (payload.sourceContext) {
+    try {
+      const r = await fetch(
+        `https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=vi&dt=t&q=${encodeURIComponent(
+          payload.sourceContext
+        )}`
+      );
+      if (r.ok) {
+        const j = await r.json();
+        ctxVi = (j && Array.isArray(j[0]) && j[0].map((s) => (s && s[0]) || '').join('').trim()) || '';
+      }
+    } catch (_) {}
+    if (!ctxVi) ctxVi = await fetchMyMemoryFallback(payload.sourceContext);
+  }
   return {
     id: `local-${Date.now()}`,
     word: quick.baseWord || word,
@@ -289,7 +337,7 @@ async function buildLocalWordRecord(word, payload) {
     meaningVi: payload.meaningVi || quick.meaningVi || '',
     audioUrl: payload.audioUrl || quick.audioUrl || '',
     examples: payload.sourceContext
-      ? [{ en: payload.sourceContext, vi: '', source: 'DailyDictation' }]
+      ? [{ en: payload.sourceContext, vi: ctxVi, source: 'DailyDictation' }]
       : [],
     lists: Array.isArray(payload.lists) ? payload.lists : [],
     sourceUrl: payload.sourceUrl || '',
