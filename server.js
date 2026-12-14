@@ -51,14 +51,46 @@ function requireAiClients() {
 }
 
 function formatGeminiError(err) {
-  const msg = String(err?.message || err || 'Lỗi kết nối Gemini API');
+  let msg = String(err?.message || err || 'Lỗi kết nối Gemini API');
+  try {
+    const parsed = JSON.parse(msg);
+    if (parsed?.error?.message) {
+      msg = parsed.error.message;
+    }
+  } catch (_) {}
   if (msg.includes('403') || msg.includes('PERMISSION_DENIED') || msg.includes('API_KEY_INVALID')) {
     return 'API Key không hợp lệ hoặc bị từ chối quyền. Vui lòng kiểm tra GEMINI_API_KEY trong Settings > Secrets.';
   }
   if (msg.includes('429') || msg.includes('RESOURCE_EXHAUSTED')) {
     return 'Đã chạm giới hạn lượt gọi miễn phí (429). Vui lòng đợi vài giây rồi thử lại.';
   }
+  if (msg.includes('503') || msg.includes('UNAVAILABLE') || msg.includes('overloaded')) {
+    return 'Máy chủ Gemini đang bận tạm thời (503). Vui lòng thử lại sau vài giây.';
+  }
   return msg;
+}
+
+async function withGeminiRetry(fn, retries = 2) {
+  let lastErr;
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    try {
+      return await fn();
+    } catch (err) {
+      lastErr = err;
+      const msg = String(err?.message || err || '');
+      const isTransient =
+        msg.includes('503') ||
+        msg.includes('500') ||
+        msg.includes('UNAVAILABLE') ||
+        msg.includes('INTERNAL') ||
+        msg.includes('overloaded');
+      if (!isTransient || attempt === retries) {
+        throw err;
+      }
+      await new Promise((r) => setTimeout(r, 600 * (attempt + 1)));
+    }
+  }
+  throw lastErr;
 }
 
 function buildCoachSystemInstruction({ topic, focusWord, pendingDrills }) {
@@ -97,9 +129,15 @@ function pickVoice(voiceName) {
 }
 
 const app = express();
-app.use(express.json({ limit: '15mb' }));
+app.use(express.json({ limit: '25mb' }));
+
+app.use('/api', (_req, res, next) => {
+  res.setHeader('Cache-Control', 'no-store');
+  next();
+});
 
 app.get(['/', '/index.html'], (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
   res.sendFile(path.join(__dirname, 'index.html'));
 });
 
@@ -128,28 +166,30 @@ app.post('/api/speak/tts', async (req, res) => {
     const voiceName = pickVoice(req.body?.voiceName);
     const style = String(req.body?.style || 'Warm, natural bilingual speaking partner').trim();
 
-    const ttsRes = await ttsClient.models.generateContent({
-      model: 'gemini-3.8-flash-lite-tts',
-      contents: [
-        {
-          role: 'user',
-          parts: [
-            {
-              text: text.slice(0, 1200),
-              speechMetadata: { style },
+    const ttsRes = await withGeminiRetry(() =>
+      ttsClient.models.generateContent({
+        model: 'gemini-3.8-flash-lite-tts',
+        contents: [
+          {
+            role: 'user',
+            parts: [
+              {
+                text: text.slice(0, 1200),
+                speechMetadata: { style },
+              },
+            ],
+          },
+        ],
+        config: {
+          responseModalities: ['AUDIO'],
+          speechConfig: {
+            voiceConfig: {
+              prebuiltVoiceConfig: { voiceName },
             },
-          ],
-        },
-      ],
-      config: {
-        responseModalities: ['AUDIO'],
-        speechConfig: {
-          voiceConfig: {
-            prebuiltVoiceConfig: { voiceName },
           },
         },
-      },
-    });
+      })
+    );
 
     const audioBase64 = ttsRes.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
     if (!audioBase64) {
@@ -179,22 +219,24 @@ app.post('/api/speak/turn', async (req, res) => {
     let userTranscript = String(text || '').trim();
 
     if (audioBase64) {
-      const transcribeRes = await genAi.models.generateContent({
-        model: 'gemini-3.5-transcribe',
-        contents: {
-          parts: [
-            {
-              inlineData: {
-                mimeType: String(audioMimeType || 'audio/webm'),
-                data: String(audioBase64),
+      const transcribeRes = await withGeminiRetry(() =>
+        genAi.models.generateContent({
+          model: 'gemini-3.5-transcribe',
+          contents: {
+            parts: [
+              {
+                inlineData: {
+                  mimeType: String(audioMimeType || 'audio/webm'),
+                  data: String(audioBase64),
+                },
               },
-            },
-            {
-              text: 'Transcribe this audio verbatim. The speaker may speak English, Vietnamese, or mix both languages in one clip. Keep the exact spoken words (including hesitations, partial words, or non-native errors) without silently fixing grammar.',
-            },
-          ],
-        },
-      });
+              {
+                text: 'Transcribe this audio verbatim. The speaker may speak English, Vietnamese, or mix both languages in one clip. Keep the exact spoken words (including hesitations, partial words, or non-native errors) without silently fixing grammar.',
+              },
+            ],
+          },
+        })
+      );
       const transcribed = (transcribeRes.text || '').trim();
       if (transcribed) {
         userTranscript = userTranscript ? `${transcribed}\n${userTranscript}` : transcribed;
@@ -229,9 +271,10 @@ app.post('/api/speak/turn', async (req, res) => {
       .filter(Boolean)
       .join('\n');
 
-    const chatRes = await genAi.models.generateContent({
-      model: 'gemini-4-hydrogen',
-      contents: prompt,
+    const chatRes = await withGeminiRetry(() =>
+      genAi.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: prompt,
       config: {
         systemInstruction,
         responseMimeType: 'application/json',
@@ -296,7 +339,8 @@ app.post('/api/speak/turn', async (req, res) => {
           required: ['spokenReply', 'replyLanguage', 'understandability', 'corrections', 'practiceDrills', 'completedDrills'],
         },
       },
-    });
+    })
+    );
 
     let parsed;
     try {
@@ -321,30 +365,32 @@ app.post('/api/speak/turn', async (req, res) => {
     try {
       const ttsText = String(parsed.spokenReply || '').trim();
       if (ttsText) {
-        const ttsRes = await ttsClient.models.generateContent({
-          model: 'gemini-3.8-flash-lite-tts',
-          contents: [
-            {
-              role: 'user',
-              parts: [
-                {
-                  text: ttsText.slice(0, 1400),
-                  speechMetadata: {
-                    style: 'Warm, friendly bilingual English teacher & conversation partner, natural pacing',
+        const ttsRes = await withGeminiRetry(() =>
+          ttsClient.models.generateContent({
+            model: 'gemini-3.8-flash-lite-tts',
+            contents: [
+              {
+                role: 'user',
+                parts: [
+                  {
+                    text: ttsText.slice(0, 1400),
+                    speechMetadata: {
+                      style: 'Warm, friendly bilingual English teacher & conversation partner, natural pacing',
+                    },
                   },
+                ],
+              },
+            ],
+            config: {
+              responseModalities: ['AUDIO'],
+              speechConfig: {
+                voiceConfig: {
+                  prebuiltVoiceConfig: { voiceName: pickVoice(voiceName) },
                 },
-              ],
-            },
-          ],
-          config: {
-            responseModalities: ['AUDIO'],
-            speechConfig: {
-              voiceConfig: {
-                prebuiltVoiceConfig: { voiceName: pickVoice(voiceName) },
               },
             },
-          },
-        });
+          })
+        );
         ttsAudioBase64 = ttsRes.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data || null;
       }
     } catch (ttsErr) {
@@ -382,65 +428,80 @@ app.post('/api/speak/analyze-history', async (req, res) => {
       ? pendingDrills.map((d) => d.text).join(', ')
       : '';
 
-    const analysisRes = await genAi.models.generateContent({
-      model: 'gemini-4-hydrogen',
-      contents: [
-        `Analyze this bilingual English speaking practice conversation (Topic: ${topic}).`,
-        pendingText ? `Existing pending practice drills: ${pendingText}` : '',
-        `TRANSCRIPT:\n${transcript}`,
-        '',
-        'Extract: 1) A concise Vietnamese summary of what the learner expressed and how understandable it was for a native listener (clarityScore 1-10); 2) Key word/grammar/pronunciation corrections noticed in the learner turns; 3) Concrete words and short natural sentences the learner should practice reading aloud next; 4) Any existing drills the learner already read accurately in the conversation.',
-      ]
-        .filter(Boolean)
-        .join('\n'),
-      config: {
-        responseMimeType: 'application/json',
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            summaryVi: { type: Type.STRING },
-            clarityScore: { type: Type.INTEGER },
-            corrections: {
-              type: Type.ARRAY,
-              items: {
-                type: Type.OBJECT,
-                properties: {
-                  wrong: { type: Type.STRING },
-                  correct: { type: Type.STRING },
-                  phonetic: { type: Type.STRING },
-                  explanationVi: { type: Type.STRING },
+    const analysisRes = await withGeminiRetry(() =>
+      genAi.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: [
+          `Analyze this bilingual English speaking practice conversation (Topic: ${topic}).`,
+          pendingText ? `Existing pending practice drills: ${pendingText}` : '',
+          `TRANSCRIPT:\n${transcript}`,
+          '',
+          'Extract: 1) A concise Vietnamese summary of what the learner expressed and how understandable it was for a native listener (clarityScore 1-10); 2) Key word/grammar/pronunciation corrections noticed in the learner turns; 3) Concrete words and short natural sentences the learner should practice reading aloud next; 4) Any existing drills the learner already read accurately in the conversation.',
+        ]
+          .filter(Boolean)
+          .join('\n'),
+        config: {
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              summaryVi: { type: Type.STRING },
+              clarityScore: { type: Type.INTEGER },
+              corrections: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    wrong: { type: Type.STRING },
+                    correct: { type: Type.STRING },
+                    phonetic: { type: Type.STRING },
+                    explanationVi: { type: Type.STRING },
+                  },
+                  required: ['wrong', 'correct', 'explanationVi'],
                 },
-                required: ['wrong', 'correct', 'explanationVi'],
+              },
+              practiceDrills: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    text: { type: Type.STRING },
+                    phonetic: { type: Type.STRING },
+                    meaningVi: { type: Type.STRING },
+                    tipVi: { type: Type.STRING },
+                  },
+                  required: ['text', 'meaningVi'],
+                },
+              },
+              completedDrills: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
               },
             },
-            practiceDrills: {
-              type: Type.ARRAY,
-              items: {
-                type: Type.OBJECT,
-                properties: {
-                  text: { type: Type.STRING },
-                  phonetic: { type: Type.STRING },
-                  meaningVi: { type: Type.STRING },
-                  tipVi: { type: Type.STRING },
-                },
-                required: ['text', 'meaningVi'],
-              },
-            },
-            completedDrills: {
-              type: Type.ARRAY,
-              items: { type: Type.STRING },
-            },
+            required: ['summaryVi', 'clarityScore', 'corrections', 'practiceDrills', 'completedDrills'],
           },
-          required: ['summaryVi', 'clarityScore', 'corrections', 'practiceDrills', 'completedDrills'],
         },
-      },
-    });
+      })
+    );
 
     const parsed = JSON.parse((analysisRes.text || '{}').trim());
     res.json({ ok: true, analysis: parsed });
   } catch (err) {
     res.status(err.statusCode || 500).json({ ok: false, error: formatGeminiError(err) });
   }
+});
+
+app.use('/api', (_req, res) => {
+  res.status(404).json({ ok: false, error: 'Không tìm thấy đường dẫn API.' });
+});
+
+app.use('/api', (err, _req, res, _next) => {
+  const status = err?.status || err?.statusCode || 500;
+  const msg =
+    err?.type === 'entity.too.large'
+      ? 'Đoạn âm thanh quá lớn (vượt 25MB). Vui lòng nói ngắn gọn hơn một chút.'
+      : formatGeminiError(err);
+  res.status(status).json({ ok: false, error: msg });
 });
 
 const server = http.createServer(app);

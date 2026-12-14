@@ -577,11 +577,33 @@
     window.speechSynthesis.speak(utter);
   }
 
+  async function fetchJsonSafe(url, options = {}) {
+    const res = await fetch(url, {
+      credentials: 'same-origin',
+      cache: 'no-store',
+      ...options,
+    });
+    const rawText = await res.text();
+    let json = null;
+    try {
+      json = JSON.parse(rawText);
+    } catch (_) {
+      const trimmed = rawText.trim().toLowerCase();
+      if (trimmed.startsWith('<html') || trimmed.startsWith('<!doctype') || trimmed.startsWith('<')) {
+        throw new Error(
+          `Kết nối tới máy chủ trả về trang HTML (${res.status}) thay vì dữ liệu AI — phiên truy cập có thể vừa hết hạn hoặc máy chủ đang khởi động lại. Hãy tải lại trang (F5) rồi thử lại.`
+        );
+      }
+      throw new Error(`Phản hồi không hợp lệ từ máy chủ (${res.status}).`);
+    }
+    return { res, json };
+  }
+
   async function speakTextViaServerOrFallback(text) {
     if (!text) return;
     showError('');
     try {
-      const res = await fetch('/api/speak/tts', {
+      const { res, json } = await fetchJsonSafe('/api/speak/tts', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -589,8 +611,7 @@
           voiceName: studioState.voiceName,
         }),
       });
-      const json = await res.json();
-      if (json.ok && json.audioBase64) {
+      if (res.ok && json.ok && json.audioBase64) {
         playWavBase64(json.audioBase64);
         return;
       }
@@ -690,9 +711,17 @@
 
     studioState.liveConnecting = true;
     renderModeControls();
-    setStatus('Đang xin quyền micro & kết nối AI Live...', 'busy');
+    setStatus('Đang kiểm tra kết nối & xin quyền micro...', 'busy');
 
     try {
+      const { res: healthRes, json: health } = await fetchJsonSafe('/api/speak/health');
+      if (!healthRes.ok || !health.ok) {
+        throw new Error(health?.error || 'Máy chủ AI chưa sẵn sàng.');
+      }
+      if (!health.hasGeminiKey) {
+        throw new Error('Chưa có GEMINI_API_KEY trên máy chủ. Hãy kiểm tra Settings > Secrets trong AI Studio.');
+      }
+
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: {
           echoCancellation: true,
@@ -714,7 +743,15 @@
       const ws = new WebSocket(`${proto}//${window.location.host}/live`);
       studioState.ws = ws;
 
+      let opened = false;
+      const fallbackToTurnMode = (reasonMsg) => {
+        stopLiveSession();
+        setSpeakMode('turn');
+        showError(reasonMsg);
+      };
+
       ws.onopen = () => {
+        opened = true;
         ws.send(
           JSON.stringify({
             type: 'start',
@@ -766,11 +803,23 @@
       };
 
       ws.onerror = () => {
-        showError('Không thể kết nối WebSocket Live. Bạn có thể chuyển sang chế độ "Ghi âm từng lượt" ở trên.');
-        stopLiveSession();
+        if (!opened || studioState.liveConnecting) {
+          fallbackToTurnMode(
+            'Không thể mở WebSocket Live trên kết nối hiện tại — đã tự chuyển sang chế độ "Ghi âm từng lượt" để bạn nói chuyện ngay.'
+          );
+        } else {
+          showError('Kết nối WebSocket Live bị gián đoạn. Bạn có thể bấm kết nối lại hoặc dùng "Ghi âm từng lượt".');
+          stopLiveSession();
+        }
       };
 
-      ws.onclose = () => {
+      ws.onclose = (ev) => {
+        if (studioState.liveConnecting && !opened) {
+          fallbackToTurnMode(
+            `Không thể mở WebSocket Live (mã ${ev?.code || 1006}) — đã tự chuyển sang chế độ "Ghi âm từng lượt" để bạn nói chuyện ngay.`
+          );
+          return;
+        }
         if (studioState.liveConnected || studioState.liveConnecting) {
           stopLiveSession();
         }
@@ -779,7 +828,7 @@
       showError(
         err && err.name === 'NotAllowedError'
           ? 'Bạn chưa cấp quyền Micro. Hãy cho phép Micro trong trình duyệt rồi thử lại.'
-          : `Không mở được Micro: ${err.message || err}`
+          : err?.message || `Không mở được phiên Live: ${err}`
       );
       stopLiveSession();
     }
@@ -989,7 +1038,7 @@
     renderModeControls();
 
     try {
-      const res = await fetch('/api/speak/turn', {
+      const { res, json } = await fetchJsonSafe('/api/speak/turn', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1003,7 +1052,6 @@
           pendingDrills: studioState.drills.filter((d) => !d.completed),
         }),
       });
-      const json = await res.json();
       if (!res.ok || !json.ok) {
         throw new Error(json.error || `Lỗi máy chủ (${res.status})`);
       }
@@ -1063,7 +1111,7 @@
     quickAnalyzeSessionBtn.disabled = true;
 
     try {
-      const res = await fetch('/api/speak/analyze-history', {
+      const { res, json } = await fetchJsonSafe('/api/speak/analyze-history', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1072,7 +1120,6 @@
           pendingDrills: studioState.drills.filter((d) => !d.completed),
         }),
       });
-      const json = await res.json();
       if (!res.ok || !json.ok) {
         throw new Error(json.error || 'Không phân tích được hội thoại.');
       }

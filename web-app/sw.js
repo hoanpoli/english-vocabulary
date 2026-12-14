@@ -1,7 +1,5 @@
-const CACHE_NAME = 'dd-vocab-v7';
+const CACHE_NAME = 'dd-vocab-v8';
 const ASSETS = [
-  './',
-  './index.html',
   './styles.css',
   './db-cache.js',
   './audio-engine.js',
@@ -34,9 +32,12 @@ self.addEventListener('activate', (event) => {
 
 self.addEventListener('fetch', (event) => {
   const url = event.request.url;
-  // Never intercept API routes, WebSockets, Google Apps Script, or external APIs
+  // Never intercept API routes, WebSockets, HTML navigations, Google Apps Script, or external APIs
   if (
     event.request.method !== 'GET' ||
+    event.request.mode === 'navigate' ||
+    url.endsWith('.html') ||
+    url.endsWith('/web-app/') ||
     url.includes('/api/') ||
     url.includes('/live') ||
     url.includes('script.google.com') ||
@@ -50,8 +51,10 @@ self.addEventListener('fetch', (event) => {
   event.respondWith(
     fetch(event.request)
       .then((res) => {
-        const clone = res.clone();
-        caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
+        if (res && res.ok && res.type === 'basic') {
+          const clone = res.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
+        }
         return res;
       })
       .catch(() => caches.match(event.request))
