@@ -18,13 +18,17 @@
   <div class="app-shell">
     <!-- Top Bar -->
     <header class="topbar">
-      <div class="topbar-left">
+      <div class="mode-switcher" role="tablist" aria-label="Chế độ học">
+        <button id="tab-mode-listen" class="mode-tab active" role="tab">🎧 Nghe từ</button>
+        <button id="tab-mode-speak" class="mode-tab" role="tab">🎙️ Luyện nói AI</button>
+      </div>
+      <div id="listen-controls-left" class="topbar-left">
         <select id="playlist-select" class="playlist-select" aria-label="Chọn danh sách luyện nghe">
           <option value="__ALL__">📚 Tất cả từ vựng</option>
         </select>
         <button id="btn-order" class="pill-btn" title="Thứ tự phát">🕒 Mới nhất</button>
       </div>
-      <div class="topbar-right">
+      <div id="listen-controls-right" class="topbar-right">
         <button id="btn-open-add" class="icon-btn" title="Thêm từ mới">＋ Từ</button>
         <button id="btn-open-queue" class="icon-btn" title="Danh sách từ">☰</button>
         <button id="btn-open-settings" class="icon-btn" title="Cài đặt">⚙️</button>
@@ -40,7 +44,7 @@
     </div>
 
     <!-- Main Player Card -->
-    <main class="main-area">
+    <main id="listen-mode-view" class="main-area">
       <div id="empty-state" class="card empty-card" style="display:none;">
         <h2>Chưa có từ nào trong danh sách này</h2>
         <p>Hãy thêm từ mới từ DailyDictation hoặc nhấn nút <strong>＋ Từ</strong> ở góc trên.</p>
@@ -83,6 +87,7 @@
             ☆ Luyện nghe nhiều
           </button>
           <button id="btn-toggle-mastered" class="secondary-btn" title="Đánh dấu đã thuộc từ này">✓ Đã thuộc</button>
+          <button id="btn-practice-speaking" class="secondary-btn" title="Luyện nói hội thoại AI với từ này">🎙️</button>
           <a id="btn-youglish" class="secondary-btn youglish-link" href="https://youglish.com" target="_blank" rel="noopener" title="Xem người bản xứ nói từ này trên YouGlish">🎬</a>
           <button id="btn-manage-lists" class="secondary-btn" title="Chọn danh sách khác">📂</button>
           <button id="btn-edit-word" class="secondary-btn" title="Sửa từ">✏️</button>
@@ -111,11 +116,85 @@
       </article>
     </main>
 
+    <!-- AI Speaking Partner View -->
+    <main id="speak-mode-view" class="main-area speak-area" style="display:none;">
+      <!-- Topic & Mode Setup Card -->
+      <section class="card speak-setup-card">
+        <div class="speak-setup-top">
+          <div class="speak-mode-pills">
+            <button type="button" id="btn-speak-mode-live" class="mini-pill active">🔴 Trò chuyện Live</button>
+            <button type="button" id="btn-speak-mode-turn" class="mini-pill">🎤 Ghi âm từng lượt</button>
+          </div>
+          <select id="speak-voice-select" class="speak-voice-select" aria-label="Chọn giọng AI">
+            <option value="Zephyr">🗣️ Zephyr (Tự nhiên)</option>
+            <option value="Kore">🗣️ Kore (Rõ ràng)</option>
+            <option value="Puck">🗣️ Puck (Thân thiện)</option>
+            <option value="Charon">🗣️ Charon (Trầm ấm)</option>
+            <option value="Fenrir">🗣️ Fenrir (Năng động)</option>
+          </select>
+        </div>
+
+        <label class="field-label" for="speak-topic-input" style="margin-top:8px;">Chủ đề luyện nói (nhập bất kỳ chủ đề nào)</label>
+        <input id="speak-topic-input" type="text" placeholder="Ví dụ: Kể về công việc IT, Du lịch, Phỏng vấn, Tự do..." />
+
+        <div class="topic-chips-row">
+          <button type="button" class="topic-chip" data-topic="Tự do (bất kỳ chủ đề nào)">💬 Tự do</button>
+          <button type="button" class="topic-chip" data-topic="Công việc hàng ngày & Giao tiếp công sở">💼 Công việc</button>
+          <button type="button" class="topic-chip" data-topic="Du lịch, đặt đồ ăn & hỏi đường">✈️ Du lịch</button>
+          <button type="button" class="topic-chip" data-topic="Đời sống, sở thích & kể chuyện cuối tuần">☕ Đời sống</button>
+        </div>
+
+        <div id="speak-focus-banner" class="focus-word-banner" style="display:none;">
+          <span>🎯 Từ đang luyện: <strong id="speak-focus-value"></strong></span>
+          <button type="button" id="btn-clear-focus-word" class="mini-pill">✕ Bỏ</button>
+        </div>
+      </section>
+
+      <!-- Conversation Card -->
+      <section class="card speak-chat-card">
+        <div class="card-meta">
+          <span id="speak-status-badge" class="meta-badge" data-tone="idle">Sẵn sàng trò chuyện</span>
+          <div class="speak-meta-actions">
+            <button type="button" id="btn-speak-script" class="mini-pill" title="Xem toàn bộ bản script hội thoại">📜 Bản Script</button>
+            <button type="button" id="btn-speak-clear" class="mini-pill" title="Xóa lịch sử trò chuyện">🗑️ Làm mới</button>
+          </div>
+        </div>
+
+        <div id="speak-error-banner" class="speak-error-banner" style="display:none;"></div>
+
+        <div id="speak-chat-log" class="speak-chat-log"></div>
+
+        <!-- Quick Bilingual Prompts -->
+        <div class="quick-prompts-row">
+          <button type="button" id="btn-quick-understand" class="quick-prompt-btn">
+            🧐 Người nghe hiểu không? Tóm tắt TV
+          </button>
+          <button type="button" id="btn-quick-fix" class="quick-prompt-btn">
+            ✏️ Sửa lỗi & Cho tôi đọc lại
+          </button>
+          <button type="button" id="btn-quick-analyze" class="quick-prompt-btn">
+            📋 Tổng hợp bài tập đọc
+          </button>
+        </div>
+      </section>
+
+      <!-- Structured Corrections & Repeat Practice Drills -->
+      <section id="speak-feedback-card" class="card speak-feedback-card" style="display:none;">
+        <div class="card-meta">
+          <span id="speak-clarity-badge" class="clarity-badge">Phân tích hội thoại</span>
+        </div>
+        <p id="speak-summary-vi" class="speak-summary-vi" style="display:none;"></p>
+        <div id="speak-corrections-list" class="speak-corrections-list"></div>
+        <div id="speak-drills-list" class="speak-drills-list"></div>
+      </section>
+    </main>
+
     <!-- Hidden native audio element for rock-solid background playback -->
     <audio id="main-audio" playsinline preload="auto"></audio>
+    <audio id="speak-audio-player" playsinline preload="auto"></audio>
 
     <!-- Bottom Driving Control Dock -->
-    <footer class="driving-dock">
+    <footer id="driving-dock" class="driving-dock">
       <div class="dock-options">
         <label class="toggle-chip">
           <input type="checkbox" id="chk-auto-next" checked />
@@ -130,6 +209,20 @@
         <button id="btn-prev" class="nav-btn" aria-label="Từ trước">⏮ Trước</button>
         <button id="btn-play-pause" class="play-btn" aria-label="Phát hoặc Tạm dừng">▶ Phát</button>
         <button id="btn-next" class="nav-btn" aria-label="Từ tiếp theo">Tiếp ⏭</button>
+      </div>
+    </footer>
+
+    <!-- Bottom Speaking Studio Dock -->
+    <footer id="speaking-dock" class="driving-dock speaking-dock" style="display:none;">
+      <div class="speak-text-row">
+        <input id="speak-text-input" type="text" placeholder="Hoặc gõ câu tiếng Anh / câu hỏi tiếng Việt..." />
+        <button type="button" id="btn-speak-text-send" class="secondary-btn">Gửi</button>
+      </div>
+      <div id="speak-live-controls" class="speak-primary-row">
+        <button type="button" id="btn-live-toggle" class="play-btn speak-call-btn">📞 Bắt đầu trò chuyện trực tiếp</button>
+      </div>
+      <div id="speak-turn-controls" class="speak-primary-row" style="display:none;">
+        <button type="button" id="btn-turn-record" class="play-btn speak-call-btn">🎙️ Nhấn để nói (Anh hoặc Việt)</button>
       </div>
     </footer>
   </div>
@@ -269,8 +362,28 @@
     </div>
   </div>
 
+  <!-- Modal: Full Speaking Script -->
+  <div id="modal-speak-script" class="modal-backdrop" style="display:none;">
+    <div class="modal modal-tall">
+      <div class="modal-header">
+        <h2>📜 Bản Script Hội Thoại</h2>
+        <button class="modal-close" data-close="modal-speak-script">✕</button>
+      </div>
+      <div class="modal-body">
+        <div id="script-modal-meta" class="script-modal-meta"></div>
+        <div id="script-modal-content" class="script-modal-content"></div>
+        <div class="modal-actions">
+          <button type="button" id="btn-copy-script" class="primary-btn">📋 Copy toàn bộ Script</button>
+          <button type="button" id="btn-download-script" class="secondary-btn">⬇️ Tải file .txt</button>
+        </div>
+        <p id="script-modal-msg" class="settings-msg"></p>
+      </div>
+    </div>
+  </div>
+
   <script src="./db-cache.js"></script>
   <script src="./audio-engine.js"></script>
   <script src="./app.js"></script>
+  <script src="./speaking-studio.js"></script>
 </body>
 </html>

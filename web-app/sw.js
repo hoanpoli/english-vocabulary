@@ -1,4 +1,4 @@
-const CACHE_NAME = 'dd-vocab-v6';
+const CACHE_NAME = 'dd-vocab-v7';
 const ASSETS = [
   './',
   './index.html',
@@ -6,6 +6,7 @@ const ASSETS = [
   './db-cache.js',
   './audio-engine.js',
   './app.js',
+  './speaking-studio.js',
   './manifest.webmanifest',
   './icons/icon192.png',
   './icons/icon512.png',
@@ -33,9 +34,11 @@ self.addEventListener('activate', (event) => {
 
 self.addEventListener('fetch', (event) => {
   const url = event.request.url;
-  // Never intercept Google Apps Script or external APIs
+  // Never intercept API routes, WebSockets, Google Apps Script, or external APIs
   if (
     event.request.method !== 'GET' ||
+    url.includes('/api/') ||
+    url.includes('/live') ||
     url.includes('script.google.com') ||
     url.includes('script.googleusercontent.com') ||
     url.includes('translate.google') ||

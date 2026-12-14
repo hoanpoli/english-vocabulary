@@ -1,0 +1,19 @@
+{
+  "name": "dailydictation-audio-vocab",
+  "version": "1.0.0",
+  "private": true,
+  "description": "DailyDictation Audio Vocab & AI Speaking Partner",
+  "type": "module",
+  "main": "server.js",
+  "scripts": {
+    "dev": "node server.js",
+    "start": "node server.js",
+    "build": "node --check server.js",
+    "lint": "node --check server.js && node --check web-app/app.js && node --check web-app/audio-engine.js && node --check web-app/speaking-studio.js"
+  },
+  "dependencies": {
+    "@google/genai": "^3.9.0",
+    "express": "^4.21.2",
+    "ws": "^8.23.2"
+  }
+}

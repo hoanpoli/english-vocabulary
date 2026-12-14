@@ -1513,4 +1513,58 @@ document.getElementById('btn-copy-phone-link').addEventListener('click', async (
   }
 });
 
+const btnPracticeSpeaking = document.getElementById('btn-practice-speaking');
+if (btnPracticeSpeaking) {
+  btnPracticeSpeaking.addEventListener('click', () => {
+    const cur = getCurrentWord();
+    if (window.SpeakingStudio && typeof window.SpeakingStudio.openWithWord === 'function') {
+      window.SpeakingStudio.openWithWord(cur);
+    }
+  });
+}
+
+window.ddVocabApi = {
+  pauseListening() {
+    engine.pause();
+  },
+  async saveWordFromSpeaking({ word, phonetic = '', meaningVi = '', tipVi = '' }) {
+    const cleanWord = String(word || '').trim();
+    if (!cleanWord) return false;
+    try {
+      if (state.config.apiUrl) {
+        const res = await apiPost('addWord', {
+          word: cleanWord,
+          phonetic: phonetic.trim(),
+          meaningVi: meaningVi.trim(),
+          sourceContext: tipVi ? `Luyện nói AI: ${tipVi}` : 'Luyện nói AI',
+          lists: [DEFAULT_LIST_NAME],
+          autoEnrich: true,
+        });
+        state.allWords = sortNewestFirst([
+          res.word,
+          ...state.allWords.filter((w) => w.id !== res.word.id && !String(w.id).startsWith('demo-')),
+        ]);
+      } else {
+        const autoMeaning =
+          meaningVi.trim() || (await clientTranslateWordVi(cleanWord)) || '(từ luyện nói)';
+        const newObj = {
+          id: `speak-${Date.now()}`,
+          word: cleanWord,
+          phonetic: phonetic.trim(),
+          meaningVi: autoMeaning,
+          examples: tipVi ? [{ en: cleanWord, vi: tipVi, source: 'Luyện nói AI' }] : [],
+          lists: [DEFAULT_LIST_NAME],
+          createdAt: new Date().toISOString(),
+        };
+        state.allWords = sortNewestFirst([newObj, ...state.allWords]);
+      }
+      await window.DbCache.saveVocabSnapshot(state.allWords, state.lists);
+      rebuildFilteredWords(false);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  },
+};
+
 init();

@@ -1,0 +1,6 @@
+{
+  "name": "DailyDictation — Luyện Nghe & Nói Tiếng Anh",
+  "description": "Ứng dụng luyện nghe từ vựng và luyện nói tiếng Anh hội thoại 2 chiều song ngữ Anh - Việt với AI.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
