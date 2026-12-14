@@ -117,6 +117,7 @@ function buildCoachSystemInstruction({ topic, focusWord, pendingDrills }) {
     '4. ERROR CORRECTION & REPEAT DRILLS: If the user asks you to correct their mistakes (e.g., "sửa lỗi các từ tôi đã nói"), gently point out the mispronounced words, awkward phrasing, or grammar mistakes in Vietnamese, model the correct English pronunciation/sentence clearly, AND explicitly ask the user to read those corrected words and sentences aloud in the next turns.',
     '5. FOLLOW-UP DRILL TURNS: When the user has pending words/sentences to practice and reads them in subsequent turns, listen carefully to their pronunciation and wording, tell them in Vietnamese/English if they got it right or what to tweak, and guide them to the next word/sentence or back into the conversation.',
     '6. LANGUAGE MATCHING: During pure English conversation turns, reply naturally in clear conversational English (and ask a short engaging follow-up question). When the user speaks Vietnamese or asks for feedback/summary/corrections, answer primarily in natural Vietnamese mixed with clear English examples.',
+    '7. HANDS-FREE VOCAB SAVING (DRIVING): If the learner asks by voice to save a word or phrase into their listening vocabulary list (e.g., "lưu từ resilient", "thêm từ này vào phần luyện nghe"), include that word/phrase in "wordsToSave" with its IPA phonetic, Vietnamese meaning, and a natural example sentence, and briefly confirm by voice in Vietnamese inside "spokenReply".',
   ]
     .filter(Boolean)
     .join('\n');
@@ -329,8 +330,22 @@ speakRouter.post('/turn', async (req, res) => {
               items: { type: Type.STRING },
               description: 'Texts from pendingDrills that the learner pronounced/read accurately in this turn.',
             },
+            wordsToSave: {
+              type: Type.ARRAY,
+              description: 'Words/phrases the learner explicitly asked by voice to save into their listening practice list.',
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  word: { type: Type.STRING },
+                  phonetic: { type: Type.STRING },
+                  meaningVi: { type: Type.STRING },
+                  contextSentence: { type: Type.STRING },
+                },
+                required: ['word', 'meaningVi'],
+              },
+            },
           },
-          required: ['spokenReply', 'replyLanguage', 'understandability', 'corrections', 'practiceDrills', 'completedDrills'],
+          required: ['spokenReply', 'replyLanguage', 'understandability', 'corrections', 'practiceDrills', 'completedDrills', 'wordsToSave'],
         },
       },
     })

@@ -1523,46 +1523,177 @@ if (btnPracticeSpeaking) {
   });
 }
 
+async function clientLookupDictionaryEn(word) {
+  const clean = String(word || '').trim().toLowerCase();
+  if (!clean || clean.split(/\s+/).length > 3) return null;
+  try {
+    const res = await fetch(`https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(clean)}`);
+    if (!res.ok) return null;
+    const json = await res.json();
+    const entry = Array.isArray(json) ? json[0] : null;
+    if (!entry) return null;
+
+    let phonetic = entry.phonetic || '';
+    let audioUrl = '';
+    for (const p of entry.phonetics || []) {
+      if (!phonetic && p && p.text) phonetic = p.text;
+      if (p && p.audio) {
+        if (p.audio.includes('-us.') || !audioUrl) {
+          audioUrl = p.audio;
+        }
+      }
+    }
+
+    const posList = [];
+    const examples = [];
+    for (const m of entry.meanings || []) {
+      if (m && m.partOfSpeech && !posList.includes(m.partOfSpeech)) {
+        posList.push(m.partOfSpeech);
+      }
+      for (const def of m?.definitions || []) {
+        if (def && def.example && examples.length < 2) {
+          examples.push({ en: def.example, vi: '', source: 'Dictionary' });
+        }
+      }
+    }
+
+    for (const ex of examples) {
+      ex.vi = await clientTranslateSentenceVi(ex.en);
+    }
+
+    return {
+      phonetic,
+      audioUrl,
+      partOfSpeech: posList.slice(0, 2).join(', '),
+      examples,
+    };
+  } catch (_) {
+    return null;
+  }
+}
+
 window.ddVocabApi = {
   pauseListening() {
     engine.pause();
   },
-  async saveWordFromSpeaking({ word, phonetic = '', meaningVi = '', tipVi = '' }) {
+  hasWord(word) {
+    const clean = String(word || '').trim().toLowerCase();
+    return Boolean(clean && state.allWords.some((w) => String(w.word || '').trim().toLowerCase() === clean));
+  },
+  jumpToWord(wordIdOrText) {
+    const key = String(wordIdOrText || '').trim().toLowerCase();
+    if (!key) return;
+    let idx = state.filteredWords.findIndex(
+      (w) => String(w.id || '').toLowerCase() === key || String(w.word || '').trim().toLowerCase() === key
+    );
+    if (idx === -1) {
+      state.activeList = '__ALL__';
+      rebuildFilteredWords(true);
+      idx = state.filteredWords.findIndex(
+        (w) => String(w.id || '').toLowerCase() === key || String(w.word || '').trim().toLowerCase() === key
+      );
+    }
+    if (idx >= 0) {
+      state.currentIndex = idx;
+      renderCurrentWord();
+    }
+    if (window.SpeakingStudio && typeof window.SpeakingStudio.switchTab === 'function') {
+      window.SpeakingStudio.switchTab('listen');
+    }
+  },
+  async saveWordFromSpeaking({
+    word,
+    phonetic = '',
+    meaningVi = '',
+    tipVi = '',
+    contextSentence = '',
+    priority = true,
+  }) {
     const cleanWord = String(word || '').trim();
-    if (!cleanWord) return false;
+    if (!cleanWord) return null;
     try {
+      const targetLists = priority ? [DEFAULT_LIST_NAME] : [];
+      const cleanContext = String(contextSentence || '').trim();
+      const existing = state.allWords.find(
+        (w) => String(w.word || '').trim().toLowerCase() === cleanWord.toLowerCase()
+      );
+
+      if (existing && !String(existing.id).startsWith('demo-')) {
+        if (priority && !(existing.lists || []).includes(DEFAULT_LIST_NAME)) {
+          existing.lists = [...(existing.lists || []), DEFAULT_LIST_NAME];
+        }
+        if (cleanContext && !(existing.examples || []).some((e) => e.en === cleanContext)) {
+          const ctxVi = await clientTranslateSentenceVi(cleanContext);
+          existing.examples = [
+            { en: cleanContext, vi: ctxVi || tipVi || '', source: 'Hội thoại AI' },
+            ...(existing.examples || []),
+          ];
+        }
+        if (meaningVi.trim() && (!existing.meaningVi || existing.meaningVi === '(chưa có nghĩa tiếng Việt)')) {
+          existing.meaningVi = meaningVi.trim();
+        }
+        await window.DbCache.saveVocabSnapshot(state.allWords, state.lists);
+        rebuildFilteredWords(false);
+        return { ok: true, id: existing.id, word: existing, alreadyExisted: true };
+      }
+
       if (state.config.apiUrl) {
+        const sourceCtx = cleanContext || (tipVi ? `Luyện nói AI: ${tipVi}` : 'Luyện nói AI');
         const res = await apiPost('addWord', {
           word: cleanWord,
           phonetic: phonetic.trim(),
           meaningVi: meaningVi.trim(),
-          sourceContext: tipVi ? `Luyện nói AI: ${tipVi}` : 'Luyện nói AI',
-          lists: [DEFAULT_LIST_NAME],
+          sourceContext: sourceCtx,
+          lists: targetLists,
           autoEnrich: true,
         });
         state.allWords = sortNewestFirst([
           res.word,
           ...state.allWords.filter((w) => w.id !== res.word.id && !String(w.id).startsWith('demo-')),
         ]);
-      } else {
-        const autoMeaning =
-          meaningVi.trim() || (await clientTranslateWordVi(cleanWord)) || '(từ luyện nói)';
-        const newObj = {
-          id: `speak-${Date.now()}`,
-          word: cleanWord,
-          phonetic: phonetic.trim(),
-          meaningVi: autoMeaning,
-          examples: tipVi ? [{ en: cleanWord, vi: tipVi, source: 'Luyện nói AI' }] : [],
-          lists: [DEFAULT_LIST_NAME],
-          createdAt: new Date().toISOString(),
-        };
-        state.allWords = sortNewestFirst([newObj, ...state.allWords]);
+        await window.DbCache.saveVocabSnapshot(state.allWords, state.lists);
+        rebuildFilteredWords(false);
+        return { ok: true, id: res.word.id, word: res.word, alreadyExisted: false };
       }
+
+      const [autoMeaning, dictInfo, ctxVi] = await Promise.all([
+        meaningVi.trim() ? Promise.resolve(meaningVi.trim()) : clientTranslateWordVi(cleanWord),
+        clientLookupDictionaryEn(cleanWord),
+        cleanContext ? clientTranslateSentenceVi(cleanContext) : Promise.resolve(''),
+      ]);
+
+      const examples = [];
+      if (cleanContext) {
+        examples.push({ en: cleanContext, vi: ctxVi || tipVi || '', source: 'Hội thoại AI' });
+      } else if (tipVi) {
+        examples.push({ en: cleanWord, vi: tipVi, source: 'Luyện nói AI' });
+      }
+      if (dictInfo && Array.isArray(dictInfo.examples)) {
+        for (const ex of dictInfo.examples) {
+          if (!examples.some((e) => e.en === ex.en)) examples.push(ex);
+        }
+      }
+
+      const newObj = {
+        id: `speak-${Date.now()}`,
+        word: cleanWord,
+        phonetic: phonetic.trim() || dictInfo?.phonetic || '',
+        partOfSpeech: dictInfo?.partOfSpeech || '',
+        audioUrl: dictInfo?.audioUrl || '',
+        meaningVi: autoMeaning || '(chưa có nghĩa tiếng Việt)',
+        examples,
+        lists: targetLists,
+        createdAt: new Date().toISOString(),
+      };
+      state.allWords = sortNewestFirst([
+        newObj,
+        ...state.allWords.filter((w) => !String(w.id).startsWith('demo-')),
+      ]);
       await window.DbCache.saveVocabSnapshot(state.allWords, state.lists);
       rebuildFilteredWords(false);
-      return true;
+      return { ok: true, id: newObj.id, word: newObj, alreadyExisted: false };
     } catch (_) {
-      return false;
+      return null;
     }
   },
 };

@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="referrer" content="no-referrer" />
   <meta name="theme-color" content="#090d16" />
+  <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-title" content="DD Vocab" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
@@ -125,8 +126,9 @@
       <section class="card speak-setup-card">
         <div class="speak-setup-top">
           <div class="speak-mode-pills">
-            <button type="button" id="btn-speak-mode-live" class="mini-pill active">🔴 Trò chuyện Live</button>
-            <button type="button" id="btn-speak-mode-turn" class="mini-pill">🎤 Ghi âm từng lượt</button>
+            <button type="button" id="btn-speak-mode-handsfree" class="mini-pill" title="Tự nghe & trả lời liên tục khi đang lái xe">🏍️ Rảnh tay</button>
+            <button type="button" id="btn-speak-mode-live" class="mini-pill active">🔴 Live 2 chiều</button>
+            <button type="button" id="btn-speak-mode-turn" class="mini-pill">🎤 Từng lượt</button>
           </div>
           <select id="speak-voice-select" class="speak-voice-select" aria-label="Chọn giọng AI">
             <option value="Zephyr">🗣️ Zephyr (Tự nhiên)</option>
@@ -158,8 +160,9 @@
         <div class="card-meta">
           <span id="speak-status-badge" class="meta-badge" data-tone="idle">Sẵn sàng trò chuyện</span>
           <div class="speak-meta-actions">
-            <button type="button" id="btn-speak-script" class="mini-pill" title="Xem toàn bộ bản script hội thoại">📜 Bản Script</button>
-            <button type="button" id="btn-speak-clear" class="mini-pill" title="Xóa lịch sử trò chuyện">🗑️ Làm mới</button>
+            <button type="button" id="btn-speak-add-word" class="mini-pill" title="Thêm từ mới trực tiếp vào Luyện nghe">＋ Lưu từ</button>
+            <button type="button" id="btn-speak-script" class="mini-pill" title="Xem toàn bộ bản script hội thoại">📜 Script</button>
+            <button type="button" id="btn-speak-clear" class="mini-pill" title="Xóa lịch sử trò chuyện">🗑️</button>
           </div>
         </div>
 
@@ -220,6 +223,15 @@
       <div class="speak-text-row">
         <input id="speak-text-input" type="text" placeholder="Hoặc gõ câu tiếng Anh / câu hỏi tiếng Việt..." />
         <button type="button" id="btn-speak-text-send" class="secondary-btn">Gửi</button>
+      </div>
+      <div id="speak-handsfree-controls" class="speak-handsfree-controls" style="display:none;">
+        <div class="speak-handsfree-row">
+          <button type="button" id="btn-handsfree-toggle" class="play-btn speak-call-btn">🏍️ Bắt đầu Rảnh tay liên tục (1 chạm)</button>
+          <button type="button" id="btn-pocket-blackout" class="secondary-btn pocket-btn" title="Phủ màn hình đen tuyền & khóa cảm ứng để bỏ túi mà vẫn giữ micro">🕶️ Đen bỏ túi</button>
+        </div>
+        <div id="speak-handsfree-meter" class="handsfree-meter" style="display:none;">
+          <div id="speak-handsfree-bar" class="handsfree-meter-bar"></div>
+        </div>
       </div>
       <div id="speak-live-controls" class="speak-primary-row">
         <button type="button" id="btn-live-toggle" class="play-btn speak-call-btn">📞 Bắt đầu trò chuyện trực tiếp</button>
@@ -381,6 +393,54 @@
         </div>
         <p id="script-modal-msg" class="settings-msg"></p>
       </div>
+    </div>
+  </div>
+
+  <!-- Modal: Quick Save Word from Conversation -->
+  <div id="modal-speak-quick-save" class="modal-backdrop" style="display:none;">
+    <div class="modal">
+      <div class="modal-header">
+        <h2>＋ Lưu từ vào Luyện nghe</h2>
+        <button class="modal-close" data-close="modal-speak-quick-save">✕</button>
+      </div>
+      <form id="quick-save-form" class="modal-body">
+        <div id="quick-save-chips-wrap" class="quick-save-chips-wrap" style="display:none;">
+          <div class="field-label" style="margin-top:0;">Chạm nhanh từ trong câu để chọn:</div>
+          <div id="quick-save-chips" class="quick-save-chips"></div>
+        </div>
+
+        <label class="field-label" for="quick-save-word">Từ hoặc cụm từ tiếng Anh *</label>
+        <input id="quick-save-word" type="text" required placeholder="VD: compromise, figure out, deadline..." />
+
+        <label class="field-label" for="quick-save-meaning">Nghĩa tiếng Việt (để trống sẽ tự dịch)</label>
+        <input id="quick-save-meaning" type="text" placeholder="Để trống máy tự tra nghĩa + phiên âm IPA" />
+
+        <label class="field-label" for="quick-save-context">Câu ngữ cảnh trong hội thoại (tùy chọn)</label>
+        <textarea id="quick-save-context" rows="2" placeholder="Câu vừa nói hoặc AI vừa gợi ý..."></textarea>
+
+        <label class="toggle-chip" style="margin-top: 10px;">
+          <input type="checkbox" id="quick-save-priority" checked />
+          <span>⭐ Thêm vào danh sách "Luyện nghe nhiều"</span>
+        </label>
+
+        <div class="modal-actions">
+          <button type="submit" id="btn-quick-save-stay" class="primary-btn">💾 Lưu & Nói tiếp</button>
+          <button type="button" id="btn-quick-save-listen" class="secondary-btn">🎧 Lưu & Nghe ngay</button>
+        </div>
+        <p id="quick-save-msg" class="settings-msg"></p>
+      </form>
+    </div>
+  </div>
+
+  <!-- Pure-Black OLED Pocket Overlay (keeps browser micro alive while blocking pocket touches) -->
+  <div id="pocket-blackout-overlay" class="pocket-blackout-overlay" style="display:none;" aria-hidden="true">
+    <div class="pocket-blackout-inner">
+      <div class="pocket-blackout-hint">Chế độ bỏ túi — Micro vẫn đang hoạt động</div>
+      <div id="pocket-blackout-status" class="pocket-blackout-status">🏍️ Đang chờ bạn nói...</div>
+      <button type="button" id="btn-pocket-unlock" class="pocket-unlock-btn">
+        <span class="pocket-unlock-label">🔓 Giữ 1.2 giây để mở khóa</span>
+        <span id="pocket-unlock-progress" class="pocket-unlock-progress"></span>
+      </button>
     </div>
   </div>
 

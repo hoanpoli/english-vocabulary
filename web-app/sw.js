@@ -1,4 +1,4 @@
-const CACHE_NAME = 'dd-vocab-v9';
+const CACHE_NAME = 'dd-vocab-v12';
 const ASSETS = [
   './styles.css',
   './db-cache.js',
