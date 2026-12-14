@@ -1,4 +1,4 @@
-const CACHE_NAME = 'dd-vocab-v8';
+const CACHE_NAME = 'dd-vocab-v9';
 const ASSETS = [
   './styles.css',
   './db-cache.js',
@@ -32,11 +32,12 @@ self.addEventListener('activate', (event) => {
 
 self.addEventListener('fetch', (event) => {
   const url = event.request.url;
-  // Never intercept API routes, WebSockets, HTML navigations, Google Apps Script, or external APIs
+  // Never intercept API routes, WebSockets, HTML navigations, sw.js, Google Apps Script, or external APIs
   if (
     event.request.method !== 'GET' ||
     event.request.mode === 'navigate' ||
     url.endsWith('.html') ||
+    url.endsWith('/sw.js') ||
     url.endsWith('/web-app/') ||
     url.includes('/api/') ||
     url.includes('/live') ||

@@ -577,8 +577,18 @@
     window.speechSynthesis.speak(utter);
   }
 
-  async function fetchJsonSafe(url, options = {}) {
-    const res = await fetch(url, {
+  function resolveSpeakUrl(path) {
+    return new URL(path.replace(/^\/+/, ''), window.location.href).toString();
+  }
+
+  function extractHtmlTitle(html) {
+    const match = String(html || '').match(/<title[^>]*>([^<]+)<\/title>/i);
+    return match ? match[1].trim() : '';
+  }
+
+  async function fetchJsonSafe(path, options = {}) {
+    const targetUrl = resolveSpeakUrl(path);
+    const res = await fetch(targetUrl, {
       credentials: 'same-origin',
       cache: 'no-store',
       ...options,
@@ -590,8 +600,36 @@
     } catch (_) {
       const trimmed = rawText.trim().toLowerCase();
       if (trimmed.startsWith('<html') || trimmed.startsWith('<!doctype') || trimmed.startsWith('<')) {
+        const title = extractHtmlTitle(rawText);
+        const finalUrl = res.url || targetUrl;
+        if (finalUrl.includes('__cookie_check') || finalUrl.includes('applet-auth-bridge')) {
+          throw new Error(
+            `Phiên xác thực trong khung xem trước đã hết hạn hoặc trình duyệt đang chặn cookie (${res.status}). Hãy bật cookie cho trang này hoặc tải lại trang (F5).`
+          );
+        }
+
+        if (!path.includes('health')) {
+          try {
+            const probeRes = await fetch(resolveSpeakUrl('api/speak/health'), {
+              credentials: 'same-origin',
+              cache: 'no-store',
+            });
+            const probeText = await probeRes.text();
+            const probeJson = JSON.parse(probeText);
+            if (probeRes.ok && probeJson?.ok) {
+              throw new Error(
+                `Máy chủ trả về trang HTML (${res.status}${title ? `: ${title}` : ''}) khi gọi ${path}. Hãy tải lại trang (F5) rồi thử lại.`
+              );
+            }
+          } catch (probeErr) {
+            if (probeErr && probeErr.message && probeErr.message.includes('Máy chủ trả về trang HTML')) {
+              throw probeErr;
+            }
+          }
+        }
+
         throw new Error(
-          `Kết nối tới máy chủ trả về trang HTML (${res.status}) thay vì dữ liệu AI — phiên truy cập có thể vừa hết hạn hoặc máy chủ đang khởi động lại. Hãy tải lại trang (F5) rồi thử lại.`
+          `Địa chỉ hiện tại (${window.location.origin}) chỉ đang chạy web tĩnh (không có máy chủ AI Node.js ở /api/speak, HTTP ${res.status}${title ? ` — ${title}` : ''}). Để dùng tính năng Luyện nói AI, hãy mở đúng ứng dụng chạy trên máy chủ Node.js (ví dụ link preview AI Studio hoặc chạy "npm start" có GEMINI_API_KEY).`
         );
       }
       throw new Error(`Phản hồi không hợp lệ từ máy chủ (${res.status}).`);
@@ -603,7 +641,7 @@
     if (!text) return;
     showError('');
     try {
-      const { res, json } = await fetchJsonSafe('/api/speak/tts', {
+      const { res, json } = await fetchJsonSafe('api/speak/tts', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -714,7 +752,7 @@
     setStatus('Đang kiểm tra kết nối & xin quyền micro...', 'busy');
 
     try {
-      const { res: healthRes, json: health } = await fetchJsonSafe('/api/speak/health');
+      const { res: healthRes, json: health } = await fetchJsonSafe('api/speak/health');
       if (!healthRes.ok || !health.ok) {
         throw new Error(health?.error || 'Máy chủ AI chưa sẵn sàng.');
       }
@@ -739,8 +777,9 @@
       if (inCtx.state === 'suspended') await inCtx.resume();
       if (outCtx.state === 'suspended') await outCtx.resume();
 
-      const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const ws = new WebSocket(`${proto}//${window.location.host}/live`);
+      const wsUrl = new URL('live', window.location.href);
+      wsUrl.protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+      const ws = new WebSocket(wsUrl.toString());
       studioState.ws = ws;
 
       let opened = false;
@@ -1038,7 +1077,7 @@
     renderModeControls();
 
     try {
-      const { res, json } = await fetchJsonSafe('/api/speak/turn', {
+      const { res, json } = await fetchJsonSafe('api/speak/turn', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1111,7 +1150,7 @@
     quickAnalyzeSessionBtn.disabled = true;
 
     try {
-      const { res, json } = await fetchJsonSafe('/api/speak/analyze-history', {
+      const { res, json } = await fetchJsonSafe('api/speak/analyze-history', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

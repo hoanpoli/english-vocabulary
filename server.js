@@ -131,19 +131,13 @@ function pickVoice(voiceName) {
 const app = express();
 app.use(express.json({ limit: '25mb' }));
 
-app.use('/api', (_req, res, next) => {
+const speakRouter = express.Router();
+speakRouter.use((_req, res, next) => {
   res.setHeader('Cache-Control', 'no-store');
   next();
 });
 
-app.get(['/', '/index.html'], (_req, res) => {
-  res.setHeader('Cache-Control', 'no-store');
-  res.sendFile(path.join(__dirname, 'index.html'));
-});
-
-app.use('/web-app', express.static(path.join(__dirname, 'web-app')));
-
-app.get('/api/speak/health', (_req, res) => {
+speakRouter.get('/health', (_req, res) => {
   res.json({
     ok: true,
     hasGeminiKey: Boolean(getApiKey()),
@@ -156,7 +150,7 @@ app.get('/api/speak/health', (_req, res) => {
   });
 });
 
-app.post('/api/speak/tts', async (req, res) => {
+speakRouter.post('/tts', async (req, res) => {
   try {
     const { ttsAi: ttsClient } = requireAiClients();
     const text = String(req.body?.text || '').trim();
@@ -202,7 +196,7 @@ app.post('/api/speak/tts', async (req, res) => {
   }
 });
 
-app.post('/api/speak/turn', async (req, res) => {
+speakRouter.post('/turn', async (req, res) => {
   try {
     const { ai: genAi, ttsAi: ttsClient } = requireAiClients();
     const {
@@ -410,7 +404,7 @@ app.post('/api/speak/turn', async (req, res) => {
   }
 });
 
-app.post('/api/speak/analyze-history', async (req, res) => {
+speakRouter.post('/analyze-history', async (req, res) => {
   try {
     const { ai: genAi } = requireAiClients();
     const { history = [], topic = 'Free conversation', pendingDrills = [] } = req.body || {};
@@ -491,11 +485,18 @@ app.post('/api/speak/analyze-history', async (req, res) => {
   }
 });
 
+speakRouter.use((_req, res) => {
+  res.status(404).json({ ok: false, error: 'Không tìm thấy đường dẫn API.' });
+});
+
+app.use('/api/speak', speakRouter);
+app.use('/web-app/api/speak', speakRouter);
+
 app.use('/api', (_req, res) => {
   res.status(404).json({ ok: false, error: 'Không tìm thấy đường dẫn API.' });
 });
 
-app.use('/api', (err, _req, res, _next) => {
+app.use(['/api', '/web-app/api'], (err, _req, res, _next) => {
   const status = err?.status || err?.statusCode || 500;
   const msg =
     err?.type === 'entity.too.large'
@@ -504,11 +505,42 @@ app.use('/api', (err, _req, res, _next) => {
   res.status(status).json({ ok: false, error: msg });
 });
 
+const webAppDir = path.join(__dirname, 'web-app');
+const staticOptions = {
+  setHeaders(res, filePath) {
+    if (filePath.endsWith('.html') || filePath.endsWith('sw.js')) {
+      res.setHeader('Cache-Control', 'no-store');
+    }
+  },
+};
+
+app.get(['/', '/index.html', '/web-app', '/web-app/', '/web-app/index.html'], (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.sendFile(path.join(webAppDir, 'index.html'));
+});
+
+app.use('/web-app', express.static(webAppDir, staticOptions));
+app.use(express.static(webAppDir, staticOptions));
+
 const server = http.createServer(app);
-const wss = new WebSocketServer({ server, path: '/live' });
+const wss = new WebSocketServer({ noServer: true });
+
+server.on('upgrade', (request, socket, head) => {
+  try {
+    const { pathname } = new URL(request.url || '/', 'http://localhost');
+    if (pathname === '/live' || pathname === '/live/' || pathname === '/web-app/live' || pathname === '/web-app/live/') {
+      wss.handleUpgrade(request, socket, head, (ws) => {
+        wss.emit('connection', ws, request);
+      });
+      return;
+    }
+  } catch (_) {}
+  socket.destroy();
+});
 
 wss.on('connection', (clientWs) => {
   let liveSession = null;
+  let connectPromise = null;
   let closing = false;
 
   const safeSend = (obj) => {
@@ -541,15 +573,7 @@ wss.on('connection', (clientWs) => {
           pendingDrills: msg.pendingDrills,
         });
 
-        let sentReady = false;
-        const notifyReady = () => {
-          if (!sentReady) {
-            sentReady = true;
-            safeSend({ type: 'ready' });
-          }
-        };
-
-        liveSession = await liveClient.live.connect({
+        connectPromise = liveClient.live.connect({
           model: 'gemini-4-live',
           config: {
             responseModalities: [Modality.AUDIO],
@@ -563,7 +587,6 @@ wss.on('connection', (clientWs) => {
             systemInstruction,
           },
           callbacks: {
-            onopen: notifyReady,
             onmessage: (message) => {
               const content = message.serverContent;
               if (content?.inputTranscription?.text) {
@@ -594,13 +617,22 @@ wss.on('connection', (clientWs) => {
             },
           },
         });
-        notifyReady();
+
+        liveSession = await connectPromise;
+        if (!closing) {
+          safeSend({ type: 'ready' });
+        }
       } catch (err) {
         safeSend({ type: 'error', error: formatGeminiError(err) });
       }
       return;
     }
 
+    if (!liveSession && connectPromise) {
+      try {
+        liveSession = await connectPromise;
+      } catch (_) {}
+    }
     if (!liveSession) return;
 
     if (msg.type === 'audio' && msg.audio) {
@@ -611,7 +643,10 @@ wss.on('connection', (clientWs) => {
       } catch (_) {}
     } else if (msg.type === 'text' && msg.text) {
       try {
-        liveSession.sendRealtimeInput({ text: String(msg.text) });
+        liveSession.sendClientContent({
+          turns: [{ role: 'user', parts: [{ text: String(msg.text) }] }],
+          turnComplete: true,
+        });
       } catch (_) {}
     } else if (msg.type === 'contextUpdate' && msg.topic !== undefined) {
       try {
